@@ -88,9 +88,11 @@ The same page runs as one Vercel function: `api/index.py` is the entry point, `v
 | Workflow | When | What it does |
 |---|---|---|
 | `decode-check` | pull requests, manual | Unit tests, then a live check on a Linux runner: fetches GFS 0.25 degree and GTG messages by byte range, decodes them with eccodes, computes the Ellrod TI1 index, prints timing and peak memory |
-| `gtg-tiles` | 01:47, 07:47, 13:47, 19:47 UTC | Saves NOAA's GTG turbulence forecast for the contiguous US as compact tiles, then reads the newest one back and compares it with a direct decode at six points |
-| `shear-tiles` | 04:37, 10:37, 16:37, 22:37 UTC | Computes the Ellrod TI1 wind-shear index from each GFS run, worldwide, and saves the highest value within 0.5 degree of every grid point as one compact tile, then reads the newest one back and compares it with a direct computation at six points |
+| `gtg-tiles` | four tries after each NOAA run, at :47 past the hour from 01:47, 07:47, 13:47 and 19:47 UTC | Saves NOAA's GTG turbulence forecast for the contiguous US as compact tiles, then reads the newest one back and compares it with a direct decode at six points |
+| `shear-tiles` | four tries after each GFS run, at :37 past the hour from 04:37, 10:37, 16:37 and 22:37 UTC | Computes the Ellrod TI1 wind-shear index from each GFS run, worldwide, and saves the highest value within 0.5 degree of every grid point as one compact tile, then reads the newest one back and compares it with a direct computation at six points |
 | `route-table` | Mondays 05:23 UTC | Builds the route table and publishes it as `route-table/vrs.sqlite.gz` for the hosted page, after reading it back |
+
+GitHub does not keep these times. With one slot per run, measured over 16 to 28 November 2026, each tile job started about twice a day, 2 to 4 hours after its slot, so a NOAA run could wait up to 9 hours to be saved. Each start saves every run still missing, so nothing is lost by a late start; the four tries per run are there to shorten the wait.
 
 ## GTG tiles
 

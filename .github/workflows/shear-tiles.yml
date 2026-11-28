@@ -11,7 +11,12 @@ on:
     # GFS posts forecast hour 54 about 3.7 to 4 h after run time. Each start
     # saves every 00/06/12/18Z run of the last two days still missing, so a
     # late start loses nothing.
-    - cron: "37 4,10,16,22 * * *"
+    #
+    # Four tries for each run, an hour apart, because GitHub does not keep the
+    # times: measured 17 to 28 November 2026 with one slot per run, this job
+    # started about twice a day, 2 to 4 hours after the slot. A start with
+    # nothing new to save only looks and stops.
+    - cron: "37 0,1,4-7,10-13,16-19,22,23 * * *"
   workflow_dispatch:
   pull_request:
     paths:

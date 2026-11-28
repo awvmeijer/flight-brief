@@ -10,7 +10,14 @@ on:
   schedule:
     # GTG runs are posted 53 to 88 minutes after run time. Each invocation
     # saves every 00/06/12/18Z run still missing, so a late start loses nothing.
-    - cron: "47 1,7,13,19 * * *"
+    #
+    # Four tries for each run, an hour apart, because GitHub does not keep the
+    # times: measured 16 to 27 November 2026 with one slot per run, this job
+    # started about twice a day, 2 to 4 hours after the slot, and the other two
+    # slots never started. A run was then saved up to 9 hours after NOAA posted
+    # it, and the forecast only reaches 18 hours. A start with nothing new to
+    # save only looks and stops.
+    - cron: "47 1-4,7-10,13-16,19-22 * * *"
   workflow_dispatch:
   pull_request:
     paths:
