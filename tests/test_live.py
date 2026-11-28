@@ -275,7 +275,7 @@ def test_everything_failing_still_gives_a_brief(table: vrs.RouteTable, tmp_path:
     fake = Fake(fail=("sigmet", "gairmet", "pirep", "taf", "metar"))
     b = brief_for(table, tmp_path, "KSFO", "KJFK", NOW + timedelta(hours=1), NOW, fake)
     assert {h.state for h in b.hours} == {"stale"}
-    assert "Official warnings: no data in this snapshot set" in render(b)
+    assert "Official warnings could not be read, so this is not known" in render(b)
 
 
 def test_nothing_is_fetched_for_a_flight_that_cannot_be_briefed(
@@ -363,3 +363,30 @@ def test_a_real_fetch_fills_the_store(table: vrs.RouteTable, tmp_path: Path) -> 
     assert snapshots.latest(tmp_path, "sigmet", now) is not None
     assert snapshots.latest(tmp_path, "taf", now) is not None
     assert len(list(snapshots.envelopes(tmp_path, "gairmet"))) == 5
+
+
+def test_a_server_error_is_asked_once_more_and_a_timeout_is_not(tmp_path: Path, monkeypatch) -> None:
+    import urllib.error
+    monkeypatch.setattr(live, "RETRY_PAUSE_S", 0)
+    asked: list[str] = []
+
+    def flaky(endpoint, params):
+        asked.append(endpoint)
+        if endpoint == "taf" and asked.count("taf") == 1:
+            raise urllib.error.HTTPError("https://example.invalid", 502, "Bad Gateway", None, None)
+        if endpoint == "sigmet":
+            raise TimeoutError("timed out")
+        if endpoint == "metar":
+            raise urllib.error.HTTPError("https://example.invalid", 404, "Not Found", None, None)
+        return [{"ok": 1}]
+
+    run = live._Run(tmp_path, NOW, flaky)
+    assert run.call("taf", {"ids": "EHAM"}) == [{"ok": 1}] and asked.count("taf") == 2
+    assert run.call("sigmet", {}) is None and asked.count("sigmet") == 1
+    assert run.call("metar", {"ids": "EHAM"}) is None and asked.count("metar") == 1
+
+    def down(endpoint, params):
+        asked.append("down")
+        raise urllib.error.HTTPError("https://example.invalid", 503, "Unavailable", None, None)
+
+    assert live._Run(tmp_path, NOW, down).call("taf", {}) is None and asked.count("down") == 2

@@ -949,7 +949,7 @@ def test_no_verdict_and_no_severity_word_outside_quoted_text(table: vrs.RouteTab
     # the check bites: the sources' own words do carry such words, inside the quoted spans
     assert SEVERITY.search(pages["AA273"]) and "TURB-HI MOD" in pages["AA273"]
     assert '<li class="fb-cell big s-stale"' in pages["stale"]
-    assert "Official warnings: no data in this snapshot set" in text_of(pages["stale"])
+    assert "Official warnings could not be read, so this is not known" in text_of(pages["stale"])
     # the words the page's own scripts and style sheet can put on the screen keep the rules too
     for name in ("app.js", "map.js", "fb.css"):
         text = (web.STATIC / name).read_text(encoding="utf-8")
