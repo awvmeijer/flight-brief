@@ -364,3 +364,11 @@ svg.fb-split .s0 { fill: rgba(57, 255, 20, .22); }
 svg.fb-split .s1 { fill: var(--st-accent); }
 svg.fb-split .s2 { fill: var(--st-warn); }
 svg.fb-split.key { width: 10px; height: 10px; }
+
+/* ---- three links in the top bar: at phone width they go under the wordmark, on one line ---- */
+.fb-word { white-space: nowrap; }
+.fb-nav a { white-space: nowrap; }
+@media (max-width: 480px) {
+  .fb-top { flex-wrap: wrap; gap: 10px 16px; padding: 14px 0; }
+  .fb-nav { gap: 16px; }
+}

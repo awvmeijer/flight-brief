@@ -124,3 +124,22 @@ def test_the_route_and_the_link_to_it(table: vrs.RouteTable, tmp_path: Path) -> 
 def test_a_summary_with_no_day_scored_reads_as_not_published() -> None:
     empty = {**DATA, "period": {"from": None, "to": None, "days": 0}, "regions": []}
     assert "has not been published yet" in scorepage.scorecard_page(empty)
+
+
+def test_a_fetch_that_leaves_nothing_is_tried_again_after_five_minutes(tmp_path: Path) -> None:
+    clock, asked, up = [0.0], [], [False]
+
+    def get(url: str) -> bytes:
+        asked.append(clock[0])
+        if not up[0]:
+            raise OSError("not published yet")
+        return FIXTURE.read_bytes()
+
+    source = scorepage.Source(tmp_path / "s.json", get=get, clock=lambda: clock[0])
+    assert source.load() is None
+    clock[0] = 299.0
+    assert source.load() is None and len(asked) == 1               # not hammered meanwhile
+    clock[0], up[0] = 301.0, True
+    assert source.load() == DATA and len(asked) == 2
+    clock[0] = 3000.0
+    assert source.load() == DATA and len(asked) == 2               # a good copy is kept an hour

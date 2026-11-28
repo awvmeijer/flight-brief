@@ -718,7 +718,9 @@ def _last_update(root: Path, source: str, as_of: datetime) -> str:
     env = snapshots.latest(root, source, as_of, max_age=timedelta(days=30),
                            statuses=("ok", "empty"))
     if env is None:
-        return f"{LABELS[source]}: no data in this snapshot set"
+        # A live page reaches here when the feed did not answer; a replay, when its store
+        # holds nothing for the feed. Either way the reader needs the consequence, not the cause.
+        return f"{LABELS[source]} could not be read, so this is not known"
     return f"{LABELS[source]} last updated {age(as_of - env.as_of)} ago"
 
 

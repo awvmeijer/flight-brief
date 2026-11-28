@@ -31,13 +31,15 @@ answer with no records is still an answer: no reports in the box, no TAF for the
 writes nothing, so the feed stays as it was and the engine reports it by its age.
 
 AWC's rules: no key, at most 100 requests a minute, a custom User-Agent. One plain call per
-request with a short timeout, no retries; a pause only if this process nears the limit.
+request with a short timeout; a call answered with a server error is asked once more; a
+pause only if this process nears the limit.
 """
 
 import logging
 import math
 import threading
 import time
+import urllib.error
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -66,6 +68,7 @@ BOX_DEG2 = 1500.0
 MAX_IDS = 20  # airports carried in one taf or metar call
 PER_MINUTE = 90  # this process's own ceiling, under AWC's 100
 BUDGET_S = 30.0  # no new call starts later than this after `fetch` began
+RETRY_PAUSE_S = 0.5   # before the one more try after a server error
 WORKERS = 4
 
 Get = Callable[[str, dict[str, str]], list[Record]]
@@ -215,7 +218,16 @@ class _Run:
             log.warning("not asked, out of time: %s", line)
             return None
         try:
-            records = self.get(endpoint, params)
+            try:
+                records = self.get(endpoint, params)
+            except urllib.error.HTTPError as exc:
+                # A server error is often gone a moment later (502 from the API's gateway);
+                # one more try is cheap. A timeout is not retried: it has cost its time.
+                if exc.code < 500 or time.monotonic() > self.deadline:
+                    raise
+                log.warning("asked again after HTTP %d: %s", exc.code, line)
+                time.sleep(RETRY_PAUSE_S)
+                records = self.get(endpoint, params)
         except Exception as exc:  # noqa: BLE001  a failed source must not stop the brief
             log.warning("failed: %s (%s: %s)", line, type(exc).__name__, exc)
             return None

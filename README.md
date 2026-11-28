@@ -83,7 +83,7 @@ The same page runs as one Vercel function: `api/index.py` is the entry point, `v
 - **Fetched weather and forecast tiles** go to `/tmp` and are fetched again by the next instance.
 - **Saved briefs and the schedule's kept answers and unit counter** go to a private [Vercel Blob](https://vercel.com/docs/vercel-blob) store, under `flight-brief/`. The store is connected to the project, which sets `BLOB_READ_WRITE_TOKEN`. Without it nothing is saved.
 - **Schedules need the store.** The unit counter is what stops look-ups before the month's free units are gone, and only the store counts across instances. With `AERODATABOX_KEY` but no store, schedules stay off. A call that cannot be counted is not sent.
-- **The rate limit** is per instance and in memory, so on a hosted copy it is a brake, not a guarantee.
+- **The rate limit** in the app is per instance and in memory, so on a hosted copy it is a brake, not a guarantee. The guarantee is a rule in the Vercel project's firewall, set outside this repository: briefs and route searches (`/f/...`, `/r...`, `/go`) are limited to 20 a minute per address and answered with 429 beyond that.
 - **Fonts:** Switzer's licence keeps its files out of git, so a hosted copy shows Inter or the system font.
 - **The GRIB decoder** (`eccodes`) is needed only by the tile jobs. It is in the `dev` group and the `jobs` extra, not in the dependencies a hosted copy installs.
 

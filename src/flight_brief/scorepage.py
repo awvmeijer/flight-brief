@@ -24,6 +24,7 @@ ROWS_URL = "https://github.com/awvmeijer/flight-brief/releases/download/scorecar
 USER_AGENT = "flight-brief/0.3 (scorecard page)"
 FORMAT = "scorecard/1"
 MAX_AGE_S = 3600.0
+RETRY_S = 300.0   # after a fetch that left nothing to show
 
 SOURCE_NAMES = {"estimate": "This page's estimate", "forecast": "NOAA's forecast (GTG)"}
 SOURCE_ABOUT = {
@@ -70,7 +71,7 @@ def http_get(url: str) -> bytes:
 class Source:
     """The published scorecard, fetched at most once an hour and kept beside the app's other
     fetched files. When the fetch fails the copy on disk is used, however old; when there is
-    none, there is no scorecard to show."""
+    none, there is no scorecard to show and the fetch is tried again after five minutes."""
 
     def __init__(self, cache: Path, url: str = URL, get: Get = http_get,
                  clock: Callable[[], float] = time.time, max_age: float = MAX_AGE_S) -> None:
@@ -99,6 +100,10 @@ class Source:
             part.replace(self.cache)
         except (OSError, ValueError):
             data = self._read()
+            if data is None:
+                # Nothing to show: ask again soon, the file may only not be published yet.
+                self._kept = (now - self.max_age + RETRY_S, None)
+                return None
         self._kept = (now, data)
         return data
 
