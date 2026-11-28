@@ -9,7 +9,7 @@ import json
 import numpy as np
 import pytest
 
-from flight_brief import ride, scorecard
+from flight_brief import panel, ride, scorecard
 from flight_brief.forecast import heartbeat, tiles
 from flight_brief.forecast import shear_tiles as st
 from flight_brief.forecast.layer import TileSource
@@ -657,7 +657,12 @@ def test_the_first_start_scores_the_oldest_days_and_the_next_starts_the_rest(tmp
     first = job.run(store, tile_source, NOW, max_days=4, fetch=fetch, sleep=lambda s: None)
     assert first["scored"] == [dt.date(2026, 11, d) for d in (14, 15, 16, 17)] and first["failed"] == []
     assert len(fetch.calls) == 4 * 72
-    assert store.names("scorecard") == {"scorecard_rows.csv.gz", "scorecard.json"}
+    assert store.names("scorecard") == {"scorecard_rows.csv.gz", "scorecard.json", "panel_rows.csv.gz"}
+    # the panel: the 15th and 16th, the days whose own and next day's reports are stored
+    assert first["panel_scored"] == [dt.date(2026, 11, 15), dt.date(2026, 11, 16)] and first["panel_failed"] == []
+    kept = panel.rows_from_bytes(store.get("scorecard", "panel_rows.csv.gz"))
+    assert kept == first["panel_rows"] and sorted({r.day for r in kept}) == ["2026-11-15", "2026-11-16"]
+    assert {r.flight for r in kept} == {f.key for f in panel.PANEL} and {r.lead for r in kept} == {24, 6}
     rows = scorecard.rows_from_bytes(store.get("scorecard", "scorecard_rows.csv.gz"))
     assert len(rows) == 12 and sorted({r.day for r in rows}) == [f"2026-11-{d}" for d in (14, 15, 16, 17)]
     assert [(r.cls, r.region, r.est_6, r.est_24, r.gtg_6, r.gtg_12) for r in rows[:3]] == [
@@ -666,6 +671,7 @@ def test_the_first_start_scores_the_oldest_days_and_the_next_starts_the_rest(tmp
         ("light", "north_pacific", 12.0, 12.0, None, None)]     # GTG does not reach Japan
     summary = json.loads(store.get("scorecard", "scorecard.json"))
     assert summary == first["summary"] and summary["format"] == "scorecard/1"
+    assert summary["panel"] == panel.summarise(kept) and summary["panel"]["period"]["days"] == 2
     assert summary["period"] == {"from": "2026-11-14", "to": "2026-11-17", "days": 4}
     assert summary["reports"] == {"total": 12, "smooth": 4, "light": 4, "moderate_or_more": 4}
     record = heartbeat.read(store, "scorecard")
@@ -675,12 +681,14 @@ def test_the_first_start_scores_the_oldest_days_and_the_next_starts_the_rest(tmp
 
     second = job.run(store, tile_source, NOW, max_days=4, fetch=fetch, sleep=lambda s: None)
     assert second["scored"] == [dt.date(2026, 11, 18), dt.date(2026, 11, 19)]
+    assert second["panel_scored"] == [dt.date(2026, 11, 17), dt.date(2026, 11, 18)]    # the 19th waits for the 20th
     assert len(second["rows"]) == 18 and heartbeat.read(store, "scorecard")["newest_run"] == "2026-11-19T00:00:00Z"
 
     asked = len(fetch.calls)
     third = job.run(store, tile_source, NOW, fetch=fetch, sleep=lambda s: None)
     assert third["scored"] == [] and len(fetch.calls) == asked          # nothing new, nothing asked
     assert third["published"] and len(third["rows"]) == 18
+    assert third["panel_scored"] == [] and third["panel_rows"] == second["panel_rows"]
     assert heartbeat.read(store, "scorecard")["saved"] == []
     assert scorecard.rows_from_bytes(store.get("scorecard", "scorecard_rows.csv.gz")) == third["rows"]
 
@@ -850,3 +858,27 @@ def test_main_ends_with_an_error_and_no_heartbeat_when_no_day_could_be_scored(tm
     with pytest.raises(SystemExit):
         job.main(["--store", f"dir:{tmp_path}", "--since", _yesterday().isoformat()])
     assert heartbeat.read(LocalStore(tmp_path), "scorecard") is None
+
+
+def test_a_panel_day_whose_tile_fails_is_skipped_and_never_holds_back_the_reports(tmp_path, capsys, monkeypatch):
+    store = LocalStore(tmp_path)
+    fetch = FakeAWC(some_days(14, 16))
+    now = utc("2026-11-17T07:00")
+    whole = panel.score_day
+
+    source = FakeTiles()
+
+    def cut_off(day, reports, tiles, root, **more):
+        source.broken = {utc("2026-11-14T06:00")}      # the network drops once the reports are done
+        return whole(day, reports, tiles, root, **more)
+
+    monkeypatch.setattr(panel, "score_day", cut_off)
+    first = job.run(store, source, now, fetch=fetch, sleep=lambda s: None)
+    assert first["scored"] == [dt.date(2026, 11, d) for d in (14, 15, 16)] and first["published"]
+    assert first["panel_scored"] == [] and first["panel_failed"] == [dt.date(2026, 11, 15)]
+    assert "panel 2026-11-15: skipped, a later start scores it (tile not downloaded" in capsys.readouterr().out
+    assert "panel_rows.csv.gz" not in store.names("scorecard")
+    assert json.loads(store.get("scorecard", "scorecard.json"))["panel"]["period"]["from"] is None
+    monkeypatch.setattr(panel, "score_day", whole)
+    second = job.run(store, FakeTiles(), now, fetch=fetch, sleep=lambda s: None)
+    assert second["scored"] == [] and second["panel_scored"] == [dt.date(2026, 11, 15)]
