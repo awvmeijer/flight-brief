@@ -244,5 +244,519 @@
    },
    "sources": []
   }
- ]
+ ],
+ "panel": {
+  "flights": 20,
+  "period": {
+   "from": "2026-11-17",
+   "to": "2026-11-27",
+   "days": 11
+  },
+  "near": {
+   "nm": 100,
+   "minutes": 90,
+   "feet": 4000
+  },
+  "min_route_hours": 30,
+  "leads": [
+   {
+    "lead": 24,
+    "hours": 72,
+    "said": 69,
+    "scored": 62,
+    "coverage": 0.899,
+    "sources": {
+     "forecast": 0,
+     "estimate": 62
+    },
+    "table": [
+     {
+      "word": "smooth",
+      "hours": 25,
+      "smooth": 0.8,
+      "light": 0.0,
+      "moderate_or_more": 0.2
+     },
+     {
+      "word": "light",
+      "hours": 2,
+      "smooth": 0.0,
+      "light": 1.0,
+      "moderate_or_more": 0.0
+     },
+     {
+      "word": "moderate",
+      "hours": 35,
+      "smooth": 0.0,
+      "light": 0.0,
+      "moderate_or_more": 1.0
+     },
+     {
+      "word": "severe",
+      "hours": 0,
+      "smooth": null,
+      "light": null,
+      "moderate_or_more": null
+     }
+    ],
+    "routes": [
+     {
+      "key": "JFK-LAX",
+      "from": "New York",
+      "to": "Los Angeles",
+      "departs": "14:00",
+      "hours": 43,
+      "said": 40,
+      "scored": 33,
+      "shown": true,
+      "calm": {
+       "hours": 25,
+       "smooth": 0.8,
+       "light": 0.0,
+       "moderate_or_more": 0.2
+      },
+      "bumpy": {
+       "hours": 8,
+       "smooth": 0.0,
+       "light": 0.25,
+       "moderate_or_more": 0.75
+      }
+     },
+     {
+      "key": "LAX-JFK",
+      "from": "Los Angeles",
+      "to": "New York",
+      "departs": "16:00",
+      "hours": 29,
+      "said": 29,
+      "scored": 29,
+      "shown": false
+     },
+     {
+      "key": "ORD-SFO",
+      "from": "Chicago",
+      "to": "San Francisco",
+      "departs": "15:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SFO-ORD",
+      "from": "San Francisco",
+      "to": "Chicago",
+      "departs": "18:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "ATL-SEA",
+      "from": "Atlanta",
+      "to": "Seattle",
+      "departs": "16:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SEA-ATL",
+      "from": "Seattle",
+      "to": "Atlanta",
+      "departs": "19:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "BOS-DFW",
+      "from": "Boston",
+      "to": "Dallas-Fort Worth",
+      "departs": "13:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "DFW-BOS",
+      "from": "Dallas-Fort Worth",
+      "to": "Boston",
+      "departs": "17:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "DEN-MIA",
+      "from": "Denver",
+      "to": "Miami",
+      "departs": "15:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "MIA-DEN",
+      "from": "Miami",
+      "to": "Denver",
+      "departs": "20:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "MSP-PHX",
+      "from": "Minneapolis",
+      "to": "Phoenix",
+      "departs": "18:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "PHX-MSP",
+      "from": "Phoenix",
+      "to": "Minneapolis",
+      "departs": "21:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SLC-ATL",
+      "from": "Salt Lake City",
+      "to": "Atlanta",
+      "departs": "14:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "DEN-ORD",
+      "from": "Denver",
+      "to": "Chicago",
+      "departs": "22:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SFO-HNL",
+      "from": "San Francisco",
+      "to": "Honolulu",
+      "departs": "18:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "HNL-LAX",
+      "from": "Honolulu",
+      "to": "Los Angeles",
+      "departs": "22:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SEA-ANC",
+      "from": "Seattle",
+      "to": "Anchorage",
+      "departs": "19:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "LAX-HND",
+      "from": "Los Angeles",
+      "to": "Tokyo",
+      "departs": "19:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "NRT-SFO",
+      "from": "Tokyo",
+      "to": "San Francisco",
+      "departs": "08:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SEA-NRT",
+      "from": "Seattle",
+      "to": "Tokyo",
+      "departs": "20:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     }
+    ]
+   },
+   {
+    "lead": 6,
+    "hours": 16,
+    "said": 16,
+    "scored": 16,
+    "coverage": 1.0,
+    "sources": {
+     "forecast": 12,
+     "estimate": 4
+    },
+    "table": [
+     {
+      "word": "smooth",
+      "hours": 4,
+      "smooth": 1.0,
+      "light": 0.0,
+      "moderate_or_more": 0.0
+     },
+     {
+      "word": "light",
+      "hours": 12,
+      "smooth": 0.0,
+      "light": 1.0,
+      "moderate_or_more": 0.0
+     },
+     {
+      "word": "moderate",
+      "hours": 0,
+      "smooth": null,
+      "light": null,
+      "moderate_or_more": null
+     },
+     {
+      "word": "severe",
+      "hours": 0,
+      "smooth": null,
+      "light": null,
+      "moderate_or_more": null
+     }
+    ],
+    "routes": [
+     {
+      "key": "JFK-LAX",
+      "from": "New York",
+      "to": "Los Angeles",
+      "departs": "14:00",
+      "hours": 16,
+      "said": 16,
+      "scored": 16,
+      "shown": false
+     },
+     {
+      "key": "LAX-JFK",
+      "from": "Los Angeles",
+      "to": "New York",
+      "departs": "16:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "ORD-SFO",
+      "from": "Chicago",
+      "to": "San Francisco",
+      "departs": "15:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SFO-ORD",
+      "from": "San Francisco",
+      "to": "Chicago",
+      "departs": "18:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "ATL-SEA",
+      "from": "Atlanta",
+      "to": "Seattle",
+      "departs": "16:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SEA-ATL",
+      "from": "Seattle",
+      "to": "Atlanta",
+      "departs": "19:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "BOS-DFW",
+      "from": "Boston",
+      "to": "Dallas-Fort Worth",
+      "departs": "13:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "DFW-BOS",
+      "from": "Dallas-Fort Worth",
+      "to": "Boston",
+      "departs": "17:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "DEN-MIA",
+      "from": "Denver",
+      "to": "Miami",
+      "departs": "15:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "MIA-DEN",
+      "from": "Miami",
+      "to": "Denver",
+      "departs": "20:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "MSP-PHX",
+      "from": "Minneapolis",
+      "to": "Phoenix",
+      "departs": "18:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "PHX-MSP",
+      "from": "Phoenix",
+      "to": "Minneapolis",
+      "departs": "21:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SLC-ATL",
+      "from": "Salt Lake City",
+      "to": "Atlanta",
+      "departs": "14:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "DEN-ORD",
+      "from": "Denver",
+      "to": "Chicago",
+      "departs": "22:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SFO-HNL",
+      "from": "San Francisco",
+      "to": "Honolulu",
+      "departs": "18:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "HNL-LAX",
+      "from": "Honolulu",
+      "to": "Los Angeles",
+      "departs": "22:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SEA-ANC",
+      "from": "Seattle",
+      "to": "Anchorage",
+      "departs": "19:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "LAX-HND",
+      "from": "Los Angeles",
+      "to": "Tokyo",
+      "departs": "19:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "NRT-SFO",
+      "from": "Tokyo",
+      "to": "San Francisco",
+      "departs": "08:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     },
+     {
+      "key": "SEA-NRT",
+      "from": "Seattle",
+      "to": "Tokyo",
+      "departs": "20:00",
+      "hours": 0,
+      "said": 0,
+      "scored": 0,
+      "shown": false
+     }
+    ]
+   }
+  ]
+ }
 }

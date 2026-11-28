@@ -2,7 +2,8 @@
 # fetches the cruise-level pilot reports from NOAA's Aviation Weather Center,
 # reads the wind-shear index and GTG tiles issued earlier at each report, and
 # publishes the rows and the summary the scorecard page reads as assets of the
-# release "scorecard". See docs/DESIGN.md, Phase 5.
+# release "scorecard". Then it scores the panel, the fixed flights of every day whose
+# reports are complete (src/flight_brief/panel.py). See docs/DESIGN.md, Phases 4 and 5.
 #
 # Scheduled workflows run from the default branch only, and GitHub disables
 # them after 60 days without a commit; re-enable from the Actions tab.
@@ -20,6 +21,9 @@ on:
     paths:
       - "src/flight_brief/forecast/**"
       - "src/flight_brief/scorecard.py"
+      - "src/flight_brief/panel.py"
+      - "src/flight_brief/brief.py"
+      - "src/flight_brief/ride.py"
       - "src/flight_brief/jobs/scorecard.py"
       - ".github/workflows/scorecard.yml"
 
@@ -43,13 +47,15 @@ jobs:
           enable-cache: true
       - name: Install
         run: uv sync --locked
-      - name: Rehearsal on a pull request (yesterday only, nothing published)
+      # Two days, so that the first has the next day's reports and its panel flights are scored too.
+      - name: Rehearsal on a pull request (the last two days, nothing published)
         if: github.event_name == 'pull_request'
-        run: uv run python -u -m flight_brief.jobs.scorecard --store "dir:$RUNNER_TEMP/scorecard" --since "$(date -u -d yesterday +%F)" --max-days 1
+        run: uv run python -u -m flight_brief.jobs.scorecard --store "dir:$RUNNER_TEMP/scorecard" --since "$(date -u -d '2 days ago' +%F)" --max-days 2
       - name: Score the days still missing and publish
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        # One day takes about four and a half minutes (measured 28 November 2026), so six
-        # days a start stay well inside the time limit; a backlog clears over a few days.
+        # One day of reports takes about four and a half minutes (measured 28 November 2026)
+        # and one day of panel flights well under one, so six days of each a start stay inside
+        # the time limit; a backlog clears over a few days.
         run: uv run python -u -m flight_brief.jobs.scorecard --store releases --max-days 6

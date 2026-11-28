@@ -3,7 +3,8 @@ what pilots reported.
 
 The numbers come from `scorecard.json`, which the `scorecard` job publishes as a release
 asset (`jobs/scorecard.py`; the shape is `scorecard.summarise`). This module fetches that
-file, keeps it for an hour, and draws it. It measures the words `ride.py` writes, so its
+file, keeps it for an hour, and draws it. The same file carries the panel, the fixed flights
+scored hour by hour (`panel.summarise`). It measures the words `ride.py` writes, so its
 windows are of the kind "ride": the third place, after the answer and its explanation, where
 a strength word stands outside a quotation.
 """
@@ -21,6 +22,7 @@ from . import page, ride
 
 URL = "https://github.com/awvmeijer/flight-brief/releases/download/scorecard/scorecard.json"
 ROWS_URL = "https://github.com/awvmeijer/flight-brief/releases/download/scorecard/scorecard_rows.csv.gz"
+PANEL_URL = "https://github.com/awvmeijer/flight-brief/releases/download/scorecard/panel_rows.csv.gz"
 USER_AGENT = "flight-brief/0.3 (scorecard page)"
 FORMAT = "scorecard/1"
 MAX_AGE_S = 3600.0
@@ -57,6 +59,9 @@ LIMITS = (
     "Each report is matched with the forecast for the nearest time within 90 minutes, the "
     "highest value within half a degree, and the nearest level. Only reports between FL290 "
     "and FL440 that state an intensity are used.",
+    "For the fixed flights, an hour counts as the roughest report near it, and busy airspace "
+    "has many reports an hour. So an hour is rough far more often than a single report is, and "
+    "the figures for hours cannot be set beside the figures for reports.",
 )
 
 Get = Callable[[str], bytes]
@@ -129,21 +134,23 @@ def _split(entry: dict[str, Any]) -> str:
             f'aria-hidden="true">{"".join(parts)}</svg>')
 
 
-def _said(entry: dict[str, Any]) -> str:
+def _said(said: list[dict[str, Any]], key: str = "reports", unit: str = "Reports") -> str:
+    """The table of one source: per word it gave, how many reports (or hours, with `key`
+    "hours") and how those split by what pilots stated."""
     rows = []
-    for row in entry["said"]:
-        if not row["reports"]:
+    for row in said:
+        if not row[key]:
             rows.append(f'<tr><th scope="row">{page.e(row["word"])}</th><td class="num">0</td>'
                         '<td colspan="4" class="unknown">never said in this period</td></tr>')
             continue
         rows.append(
             f'<tr><th scope="row">{page.e(row["word"])}</th>'
-            f'<td class="num">{count(row["reports"])}</td>'
+            f'<td class="num">{count(row[key])}</td>'
             + "".join(f'<td class="num">{pct(row[k])}</td>' for k in STATED)
             + f"<td>{_split(row)}</td></tr>")
     head = "".join(f'<th scope="col">{page.e(word)}</th>' for word in STATED.values())
     return ('<div class="st-table-scroll"><table class="st-table fb-said">'
-            '<thead><tr><th scope="col">It said</th><th scope="col">Reports</th>'
+            f'<thead><tr><th scope="col">It said</th><th scope="col">{page.e(unit)}</th>'
             f'{head}<th scope="col"><span class="vh">Split</span></th></tr></thead>\n'
             f'<tbody>{"".join(rows)}</tbody></table></div>')
 
@@ -171,7 +178,7 @@ def _source(entry: dict[str, Any]) -> str:
             f'<span class="cap">{page.e(LEADS[(key, lead)])}</span></h3>\n'
             f'<p class="fb-small">{count(n["total"])} reports with a value from it: '
             + ", ".join(f"{count(n[k])} {page.e(word)}" for k, word in STATED.items())
-            + f"</p>\n{_said(entry)}\n"
+            + f"</p>\n{_said(entry['said'])}\n"
             + '<ul class="fb-assume">' + "".join(f"<li>{page.e(x)}</li>" for x in facts)
             + "</ul></div>")
 
@@ -194,6 +201,77 @@ def _region(region: dict[str, Any]) -> str:
     return page.win(name, f"{count(n['total'])} pilot reports", body, kind="ride",
                     foot="<span>What pilots reported, against what a brief would have said"
                          "</span>")
+
+
+def _routes(lead: dict[str, Any], least: int) -> str:
+    """Every panel route at one lead: its scored hours, and once it has `least` of them, how
+    often pilots reported the top class in the hours called smooth and in the others."""
+    rough = STATED["moderate_or_more"]
+    rows = []
+    for route in lead["routes"]:
+        name = (f'<th scope="row">{page.e(route["from"])} to {page.e(route["to"])} '
+                f'<span class="cap">{page.e(route["key"])}</span></th>'
+                f'<td class="num">{page.e(route["departs"])}</td>')
+        if not route["shown"]:
+            rows.append(f'<tr>{name}<td class="num">{count(route["scored"])}</td>'
+                        f'<td colspan="4" class="unknown">shown from {least} scored hours</td></tr>')
+            continue
+        calm, bumpy = route["calm"], route["bumpy"]
+        rows.append(f'<tr>{name}<td class="num">{count(route["scored"])}</td>'
+                    + "".join(f'<td class="num">{count(x["hours"])}</td>'
+                              f'<td class="num">{pct(x["moderate_or_more"])}</td>'
+                              for x in (calm, bumpy)) + "</tr>")
+    return ('<div class="st-table-scroll"><table class="st-table fb-said fb-routes">'
+            '<thead><tr><th scope="col">Route</th><th scope="col">Leaves, UTC</th>'
+            '<th scope="col">Scored hours</th>'
+            f'<th scope="col">Called {page.e(ride.WORDS[0])}</th>'
+            f'<th scope="col">of those, {page.e(rough)} reported</th>'
+            f'<th scope="col">Called {page.e(ride.WORDS[1])} or stronger</th>'
+            f'<th scope="col">of those, {page.e(rough)} reported</th></tr></thead>\n'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
+def _panel_lead(lead: dict[str, Any], least: int) -> str:
+    forecast, estimate = lead["sources"]["forecast"], lead["sources"]["estimate"]
+    if forecast and estimate:
+        where = (f"The word came from NOAA's forecast (GTG) in {count(forecast)} of the scored "
+                 f"hours and from this page's estimate in {count(estimate)}.")
+    elif forecast:
+        where = "Every word came from NOAA's forecast (GTG)."
+    else:
+        where = "Every word came from this page's estimate."
+    shown = sum(1 for route in lead["routes"] if route["shown"])
+    return (f'<div class="fb-tally"><h3>Brief made {lead["lead"]} hours before departure</h3>\n'
+            f'<p class="fb-small">{count(lead["said"])} flight hours had a word. Pilots reported '
+            f'near {count(lead["scored"])} of them ({pct(lead["coverage"])}); the others are not '
+            f"scored. {page.e(where)}</p>\n"
+            f'{_said(lead["table"], "hours", "Hours")}\n'
+            f'<details class="fb-evidence fb-fold"><summary><b>The {len(lead["routes"])} routes'
+            f'</b><span class="cap">{shown} with {least} scored hours or more</span></summary>\n'
+            f"{_routes(lead, least)}</details></div>")
+
+
+def _panel(panel: dict[str, Any] | None) -> str:
+    """The fixed flights: the same routes every day, scored hour by hour."""
+    if not panel or not panel.get("period", {}).get("from"):
+        return page.win("Fixed flights", "not scored yet",
+                        "<p>The fixed flights have not been scored yet. A day is scored once the "
+                        "pilot reports of the day after it are in.</p>", die="off")
+    near, period = panel["near"], panel["period"]
+    body = (
+        f'<p>The same {panel["flights"]} routes, flown on paper every day at a fixed hour. For '
+        "each hour of each flight, the word a brief gave is set against the pilot reports made "
+        f'within {near["nm"]} nm, {near["minutes"]} minutes and {near["feet"]:,} ft of where the '
+        "aircraft would have been. An hour counts as the roughest report near it.</p>\n"
+        '<p class="fb-more">The routes and hours are this project\'s choice, not an airline\'s '
+        "timetable, and each route is drawn as a great circle. The briefs are made again from "
+        "the saved forecasts; the warnings in force at that moment are not kept, so they play "
+        "no part here.</p>\n"
+        + "\n".join(_panel_lead(lead, panel["min_route_hours"]) for lead in panel["leads"]))
+    return page.win("Fixed flights", f'{panel["flights"]} routes, {period["days"]} days', body,
+                    kind="ride",
+                    foot=f'<span>{_day(period["from"])} to {_day(period["to"])}</span>'
+                         f'<span><a href="{PANEL_URL}">Every flight hour</a> is public</span>')
 
 
 def _day(text: str) -> str:
@@ -235,4 +313,4 @@ def scorecard_page(data: dict[str, Any] | None) -> str:
                       '<ul class="fb-unknown">'
                       + "".join(f"<li>{page.e(x)}</li>" for x in LIMITS) + "</ul>",
                       die="off", kind="ride")
-    return page.layout(title, f"{head}\n{summary}\n{regions}\n{limits}")
+    return page.layout(title, f"{head}\n{summary}\n{regions}\n{_panel(data.get('panel'))}\n{limits}")

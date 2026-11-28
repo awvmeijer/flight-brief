@@ -104,7 +104,9 @@ cruise level. No red: severe is amber at full height.
   without JavaScript.
 - **Track record** (`/track-record`): per region and source, a table of what the source said
   against what pilots stated, each row with a bar in three parts (faint green smooth, green
-  light, amber moderate or more), then the same in sentences, then the limits. Every figure
+  light, amber moderate or more), then the same in sentences, then the fixed flights (one
+  table per brief, 24 and 6 hours before departure, with the 20 routes under a fold that
+  opens without JavaScript), then the limits. Every figure
   has its count. Its windows are of the kind that may carry strength words, because it
   measures them.
 - **World map** (`/map`): the estimate worldwide and forecast storm clouds, with a time step

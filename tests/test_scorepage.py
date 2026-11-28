@@ -58,7 +58,7 @@ def test_the_page_shows_every_scored_source_with_its_counts() -> None:
     words = text_of(html)
     assert "13,250 pilot reports, 14 November 2026 to 27 November 2026." in words
     assert "Contiguous United States" in words and "12,400 pilot reports" in words
-    assert html.count('<div class="fb-tally">') == 4 and html.count("<table") == 4
+    assert html.count('<div class="fb-tally">') == 6 and html.count("<table") == 8    # 4 sources, 2 panel briefs
     for lead in ("issued 6 to 9 hours before", "issued 24 to 27 hours before",
                  "issued 6 to 12 hours before", "issued 12 to 18 hours before"):
         assert lead in words
@@ -76,7 +76,7 @@ def test_the_page_shows_every_scored_source_with_its_counts() -> None:
 
 def test_the_forecast_has_a_fourth_word_and_empty_cases_read_plainly() -> None:
     html = scorepage.scorecard_page(DATA)
-    assert html.count('<th scope="row">severe</th>') == 2
+    assert html.count('<th scope="row">severe</th>') == 4            # twice the forecast, twice the panel
     assert "never said in this period" in html
     assert "No ranking score yet: fewer than 30 reports of one of the two kinds." in text_of(html)
 
@@ -88,6 +88,37 @@ def test_unscored_regions_say_why_and_the_limits_are_printed() -> None:
     for limit in scorepage.LIMITS:
         assert limit in words
     assert "no report never counts as smooth air" in words
+
+
+def test_the_fixed_flights_are_shown_per_brief_with_their_routes() -> None:
+    html = scorepage.scorecard_page(DATA)
+    start = html.index("<b>Fixed flights</b>")
+    block = html[start:html.index("</section>", start)]
+    words = text_of(block)
+    assert "20 routes, 11 days" in words and "17 November 2026 to 27 November 2026" in words
+    assert "within 100 nm, 90 minutes and 4,000 ft" in words and "not an airline's timetable" in words
+    assert "An hour counts as the roughest report near it." in words
+    assert ("Brief made 24 hours before departure 69 flight hours had a word. Pilots reported near "
+            "62 of them (90%); the others are not scored. Every word came from this page's estimate.") in words
+    assert ("The word came from NOAA's forecast (GTG) in 12 of the scored hours and from this "
+            "page's estimate in 4.") in words
+    row = re.search(r'<tr><th scope="row">smooth</th>(.*?)</tr>', block, re.S)
+    assert row and re.findall(r'<td class="num">([^<]*)</td>', row[1]) == ["25", "80%", "0%", "20%"]
+    # a route with 30 scored hours shows its split; one with 29 says when it will
+    assert block.count("<details") == 2 and "The 20 routes" in words and "1 with 30 scored hours or more" in words
+    shown = re.search(r'<tr><th scope="row">New York to Los Angeles <span class="cap">JFK-LAX</span></th>(.*?)</tr>', block, re.S)
+    assert shown and re.findall(r'<td class="num">([^<]*)</td>', shown[1]) == ["14:00", "33", "25", "20%", "8", "75%"]
+    waiting = re.search(r'<tr><th scope="row">Los Angeles to New York .*?</tr>', block, re.S)
+    assert waiting and ">29<" in waiting[0] and "shown from 30 scored hours" in waiting[0]
+    assert scorepage.PANEL_URL in block and scorepage.PANEL_URL.endswith("/scorecard/panel_rows.csv.gz")
+
+
+def test_a_scorecard_published_before_the_panel_says_the_flights_are_not_scored_yet() -> None:
+    for data in ({k: v for k, v in DATA.items() if k != "panel"},
+                 {**DATA, "panel": {**DATA["panel"], "period": {"from": None, "to": None, "days": 0}}}):
+        html = scorepage.scorecard_page(data)
+        assert "The fixed flights have not been scored yet." in html
+        assert html.count("<table") == 4 and "13,250 pilot reports" in text_of(html)
 
 
 def test_the_page_keeps_the_wording_rules() -> None:
