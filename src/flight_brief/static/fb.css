@@ -348,3 +348,19 @@ i.rq { height: 100%; border-top: 1px dashed var(--st-line-strong); background: r
   .fb-words4 { grid-template-columns: 1fr 1fr; }
   .fb-ride { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
 }
+
+
+/* ---- the track record page ---- */
+.fb-lede { color: var(--st-body); max-width: 60ch; margin: 6px 0 0; }
+.fb-tally { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--st-line); }
+.fb-tally h3 { font: 500 17px/1.2 var(--st-sans); letter-spacing: -.02em; color: var(--st-ink); margin: 0 0 4px;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.fb-said { margin: 12px 0 14px; }
+.fb-said th[scope="row"] { font-weight: 500; color: var(--st-ink); text-align: left; }
+.fb-said td.num, .fb-said thead th { font-variant-numeric: tabular-nums; }
+.fb-said td:last-child { min-width: 120px; width: 34%; }
+svg.fb-split { display: block; width: 100%; height: 10px; }
+svg.fb-split .s0 { fill: rgba(57, 255, 20, .22); }
+svg.fb-split .s1 { fill: var(--st-accent); }
+svg.fb-split .s2 { fill: var(--st-warn); }
+svg.fb-split.key { width: 10px; height: 10px; }

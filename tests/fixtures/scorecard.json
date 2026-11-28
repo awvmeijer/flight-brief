@@ -1,0 +1,248 @@
+{
+ "format": "scorecard/1",
+ "made_at": "2026-11-28T07:10:00Z",
+ "period": {
+  "from": "2026-11-14",
+  "to": "2026-11-27",
+  "days": 14
+ },
+ "weight_class": "medium",
+ "thresholds": {
+  "estimate": {
+   "light": 10.5,
+   "moderate": 20.0
+  },
+  "forecast": {
+   "light": 0.15,
+   "moderate": 0.2,
+   "severe": 0.44
+  }
+ },
+ "reports": {
+  "total": 13250,
+  "smooth": 2900,
+  "light": 7250,
+  "moderate_or_more": 3100
+ },
+ "regions": [
+  {
+   "key": "us",
+   "scored": true,
+   "reason": null,
+   "reports": {
+    "total": 12400,
+    "smooth": 2700,
+    "light": 6800,
+    "moderate_or_more": 2900
+   },
+   "sources": [
+    {
+     "source": "estimate",
+     "lead": "6",
+     "reports": {
+      "total": 12100,
+      "smooth": 2650,
+      "light": 6650,
+      "moderate_or_more": 2800
+     },
+     "auc": 0.712,
+     "said": [
+      {
+       "word": "smooth",
+       "reports": 7500,
+       "smooth": 0.3,
+       "light": 0.56,
+       "moderate_or_more": 0.14
+      },
+      {
+       "word": "light",
+       "reports": 2600,
+       "smooth": 0.12,
+       "light": 0.57,
+       "moderate_or_more": 0.31
+      },
+      {
+       "word": "moderate",
+       "reports": 2000,
+       "smooth": 0.07,
+       "light": 0.49,
+       "moderate_or_more": 0.44
+      }
+     ],
+     "caught": {
+      "light": 0.61,
+      "moderate": 0.31
+     },
+     "false_flag": {
+      "light": 0.17,
+      "moderate": 0.05
+     }
+    },
+    {
+     "source": "estimate",
+     "lead": "24",
+     "reports": {
+      "total": 12050,
+      "smooth": 2640,
+      "light": 6620,
+      "moderate_or_more": 2790
+     },
+     "auc": 0.701,
+     "said": [
+      {
+       "word": "smooth",
+       "reports": 7450,
+       "smooth": 0.3,
+       "light": 0.56,
+       "moderate_or_more": 0.14
+      },
+      {
+       "word": "light",
+       "reports": 2650,
+       "smooth": 0.13,
+       "light": 0.57,
+       "moderate_or_more": 0.3
+      },
+      {
+       "word": "moderate",
+       "reports": 1950,
+       "smooth": 0.07,
+       "light": 0.5,
+       "moderate_or_more": 0.43
+      }
+     ],
+     "caught": {
+      "light": 0.6,
+      "moderate": 0.3
+     },
+     "false_flag": {
+      "light": 0.18,
+      "moderate": 0.05
+     }
+    },
+    {
+     "source": "forecast",
+     "lead": "6",
+     "reports": {
+      "total": 11800,
+      "smooth": 2580,
+      "light": 6500,
+      "moderate_or_more": 2720
+     },
+     "auc": 0.744,
+     "said": [
+      {
+       "word": "smooth",
+       "reports": 7000,
+       "smooth": 0.31,
+       "light": 0.56,
+       "moderate_or_more": 0.13
+      },
+      {
+       "word": "light",
+       "reports": 2700,
+       "smooth": 0.11,
+       "light": 0.58,
+       "moderate_or_more": 0.31
+      },
+      {
+       "word": "moderate",
+       "reports": 2090,
+       "smooth": 0.06,
+       "light": 0.47,
+       "moderate_or_more": 0.47
+      },
+      {
+       "word": "severe",
+       "reports": 10,
+       "smooth": 0.0,
+       "light": 0.2,
+       "moderate_or_more": 0.8
+      }
+     ],
+     "caught": {
+      "light": 0.66,
+      "moderate": 0.36
+     },
+     "false_flag": {
+      "light": 0.16,
+      "moderate": 0.05
+     }
+    },
+    {
+     "source": "forecast",
+     "lead": "12",
+     "reports": {
+      "total": 11790,
+      "smooth": 2575,
+      "light": 6495,
+      "moderate_or_more": 2720
+     },
+     "auc": null,
+     "said": [
+      {
+       "word": "smooth",
+       "reports": 7100,
+       "smooth": 0.31,
+       "light": 0.56,
+       "moderate_or_more": 0.13
+      },
+      {
+       "word": "light",
+       "reports": 2650,
+       "smooth": 0.11,
+       "light": 0.58,
+       "moderate_or_more": 0.31
+      },
+      {
+       "word": "moderate",
+       "reports": 2040,
+       "smooth": 0.06,
+       "light": 0.48,
+       "moderate_or_more": 0.46
+      },
+      {
+       "word": "severe",
+       "reports": 0,
+       "smooth": null,
+       "light": null,
+       "moderate_or_more": null
+      }
+     ],
+     "caught": {
+      "light": 0.64,
+      "moderate": 0.34
+     },
+     "false_flag": {
+      "light": 0.16,
+      "moderate": 0.05
+     }
+    }
+   ]
+  },
+  {
+   "key": "north_pacific",
+   "scored": false,
+   "reason": "too_few_reports",
+   "reports": {
+    "total": 61,
+    "smooth": 20,
+    "light": 31,
+    "moderate_or_more": 10
+   },
+   "sources": []
+  },
+  {
+   "key": "elsewhere",
+   "scored": false,
+   "reason": "not_collected",
+   "reports": {
+    "total": 789,
+    "smooth": 180,
+    "light": 419,
+    "moderate_or_more": 190
+   },
+   "sources": []
+  }
+ ]
+}

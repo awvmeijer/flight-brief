@@ -11,6 +11,7 @@ The page: a small server-rendered site on the standard library (a WSGI app, serv
     GET /f/{code}/{date}/{leg}/saved/{id}     a saved brief, drawn again from its record
     GET /airports?q=..                        airport suggestions for the route form, as JSON
     GET /map                                  the world map: turbulence estimate, storm clouds
+    GET /track-record                         how the words held up against pilot reports
     GET /map/field/{kind}/{run}/{hour}/{level}.png   one picture for it, drawn from a tile
     GET /static/..                            the app's own style sheets, scripts and fonts
 
@@ -42,7 +43,7 @@ from typing import Any
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
-from . import page, worldmap
+from . import page, scorepage, worldmap
 from .brief import Brief
 from .resolve import normalise, resolve
 from .forecast.layer import TileSource, default_root
@@ -276,14 +277,17 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                now: Callable[[], datetime] = utc_now, limit: int = 30, window: float = 600.0,
                clock: Callable[[], float] = time.monotonic,
                behind_proxy: bool = False, tiles: TileSource | None = None,
-               schedule: Schedule | None = None, mapbox: str | None = None
+               schedule: Schedule | None = None, mapbox: str | None = None,
+               scorecard: scorepage.Source | None = None
                ) -> Callable[..., Iterable[bytes]]:
     """The site as a WSGI app. With `snapshots` it reads that store offline; without, it is
     live and fills `cache` through `flight_brief.live.fetch`. `now` gives the time each brief
     is issued at. `saved`, when set, is where every brief that renders is kept with its inputs.
     `behind_proxy` takes the caller's address from the last X-Forwarded-For entry.
     `schedule`, when set, gives the flights of a route and the time of a flight number.
-    `mapbox` is a public Mapbox token for the route map; without one the map window says so."""
+    `mapbox` is a public Mapbox token for the route map; without one the map window says so.
+    `scorecard` gives the published scorecard for `/track-record`; without one that page says
+    it is not published."""
     limiter = RateLimit(limit, window, clock)
     files = static_files()
     # A Mapbox token limited to certain sites is checked against the page's origin, so with a
@@ -572,6 +576,10 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             return airports(query(environ) or {})
         if path == "/map":
             return world(caller(environ))
+        if path == "/track-record":
+            data = scorecard.load() if scorecard is not None else None
+            return html(200, scorepage.scorecard_page(data),
+                        ("Cache-Control", "max-age=300" if data else "no-store"))
         field_match = FIELD.fullmatch(path)
         if field_match:
             return field(field_match, caller(environ))
@@ -654,6 +662,8 @@ def main(argv: list[str] | None = None) -> int:
     app = create_app(table, snapshots=args.snapshots, cache=args.cache, saved=args.saved,
                      tiles=tiles, schedule=schedule,
                      mapbox=os.environ.get("MAPBOX_TOKEN", "").strip() or None,
+                     scorecard=(scorepage.Source(args.cache / "scorecard.json")
+                                if args.snapshots is None else None),
                      now=(lambda: fixed) if fixed else utc_now, behind_proxy=args.behind_proxy)
     with make_server(args.host, args.port, app) as server:
         mode = f"snapshots {args.snapshots}" if args.snapshots else "live"
