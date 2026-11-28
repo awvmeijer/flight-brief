@@ -28,7 +28,7 @@ from .service import Problem
 from .vrs import Airport, RouteFlight
 
 SITE = "Flight Brief"
-ASSETS = "6"  # bump when a file under static/ changes, so browsers fetch it again
+ASSETS = "7"  # bump when a file under static/ changes, so browsers fetch it again
 MAPBOX_GL = "https://api.mapbox.com/mapbox-gl-js/v3.33.0"
 STATE_WORDS = {"flagged": "flagged", "nothing_found": "nothing found", "too_early": "too early",
                "not_covered": "not covered", "stale": "source stale",
@@ -113,8 +113,9 @@ def cap(text: str) -> str:
 def win(title: str, meta: str, body: str, *, foot: str = "", die: str = "",
         kind: str = "") -> str:
     """A window: bar (die, title, meta), body, foot. `die` is "", "off" or "warn". The kind
-    "ride" marks a window whose words `ride.py` wrote: the only windows, with any element
-    carrying `data-ride`, where a strength word stands outside a quotation."""
+    "ride" marks a window whose words `ride.py` wrote, or that measures those words (the
+    scorecard): the only windows, with any element carrying `data-ride`, where a strength
+    word stands outside a quotation."""
     tail = f'<div class="st-win-foot">{foot}</div>' if foot else ""
     return (f'<section class="st-win{" " + kind if kind else ""}"><div class="st-win-bar">'
             f'<i class="die{" " + die if die else ""}"></i><b>{e(title)}</b>'
@@ -270,7 +271,7 @@ def layout(title: str, body: str, *, noindex: bool = False, mapbox: bool = False
         f'<script src="/static/app.js?v={ASSETS}" defer></script>\n{extra_js}'
         '</head>\n<body class="fb st-night st-grid">\n<div class="fb-wrap">\n'
         '<header class="fb-top"><a class="fb-word" href="/">flight brief<i></i></a>'
-        '<nav class="fb-nav"><a href="/map">World map</a><a href="/">Another flight</a></nav></header>\n'
+        '<nav class="fb-nav"><a href="/track-record">Track record</a><a href="/map">World map</a><a href="/">Another flight</a></nav></header>\n'
         f'<main>\n{body}\n</main>\n'
         f'<footer class="fb-foot"><span><b>{e(NOT_OPS)}.</b> Weather for passengers, read from '
         'public sources; each page lists them.</span>'

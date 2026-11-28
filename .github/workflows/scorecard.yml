@@ -1,0 +1,55 @@
+# Scores the forecasts against pilot reports: for every finished UTC day it
+# fetches the cruise-level pilot reports from NOAA's Aviation Weather Center,
+# reads the wind-shear index and GTG tiles issued earlier at each report, and
+# publishes the rows and the summary the scorecard page reads as assets of the
+# release "scorecard". See docs/DESIGN.md, Phase 5.
+#
+# Scheduled workflows run from the default branch only, and GitHub disables
+# them after 60 days without a commit; re-enable from the Actions tab.
+name: scorecard
+
+on:
+  schedule:
+    # Once a day, after the 00Z tiles of both jobs are in the store. Each start
+    # scores every finished day still missing (at most ten, oldest first), and
+    # the report history reaches back about 30 days, so a late or skipped start
+    # loses nothing.
+    - cron: "53 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src/flight_brief/forecast/**"
+      - "src/flight_brief/scorecard.py"
+      - "src/flight_brief/jobs/scorecard.py"
+      - ".github/workflows/scorecard.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scorecard-${{ github.event_name == 'pull_request' && github.ref || 'store' }}
+  cancel-in-progress: false
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write   # release assets
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked
+      - name: Rehearsal on a pull request (yesterday only, nothing published)
+        if: github.event_name == 'pull_request'
+        run: uv run python -u -m flight_brief.jobs.scorecard --store "dir:$RUNNER_TEMP/scorecard" --since "$(date -u -d yesterday +%F)" --max-days 1
+      - name: Score the days still missing and publish
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # One day takes about four and a half minutes (measured 28 November 2026), so six
+        # days a start stay well inside the time limit; a backlog clears over a few days.
+        run: uv run python -u -m flight_brief.jobs.scorecard --store releases --max-days 6

@@ -1,0 +1,126 @@
+"""The scorecard page: fetching the published numbers, and drawing them."""
+
+import json
+import re
+from html import unescape
+from pathlib import Path
+
+from flight_brief import page, scorepage, vrs, web
+
+FIXTURE = Path(__file__).parent / "fixtures" / "scorecard.json"
+DATA = json.loads(FIXTURE.read_text())
+# This page scores reports, so "scored" is its own word; a verdict on a flight is still not.
+VERDICT = re.compile(r"\b(safe|unsafe|safely|safety|rating)\b", re.IGNORECASE)
+
+
+def text_of(html: str) -> str:
+    return unescape(" ".join(re.sub(r"<[^>]+>", " ", html).split()))
+
+
+def test_the_published_numbers_are_fetched_once_an_hour_and_kept(tmp_path: Path) -> None:
+    asked: list[str] = []
+    clock = [1000.0]
+
+    def get(url: str) -> bytes:
+        asked.append(url)
+        return FIXTURE.read_bytes()
+
+    source = scorepage.Source(tmp_path / "c" / "scorecard.json", get=get, clock=lambda: clock[0])
+    assert source.load() == DATA and asked == [scorepage.URL]
+    assert source.load() == DATA and len(asked) == 1               # within the hour: not asked again
+    assert json.loads((tmp_path / "c" / "scorecard.json").read_text()) == DATA
+    clock[0] += 3601
+    assert source.load() == DATA and len(asked) == 2
+    assert scorepage.URL.endswith("/releases/download/scorecard/scorecard.json")
+
+
+def test_a_failed_fetch_uses_the_copy_on_disk_and_without_one_there_is_none(tmp_path: Path) -> None:
+    def down(url: str) -> bytes:
+        raise OSError("no network")
+
+    assert scorepage.Source(tmp_path / "scorecard.json", get=down).load() is None
+    (tmp_path / "scorecard.json").write_text(FIXTURE.read_text())
+    assert scorepage.Source(tmp_path / "scorecard.json", get=down).load() == DATA
+    # something else at that address is not a scorecard
+    other = scorepage.Source(tmp_path / "x.json", get=lambda url: b'{"format": "other/1"}')
+    assert other.load() is None and not (tmp_path / "x.json").exists()
+    assert scorepage.Source(tmp_path / "y.json", get=lambda url: b"<html>").load() is None
+
+
+def test_the_page_says_so_when_nothing_is_published() -> None:
+    html = scorepage.scorecard_page(None)
+    assert "has not been published yet" in html and 'name="robots" content="noindex"' in html
+    assert "<table" not in html
+
+
+def test_the_page_shows_every_scored_source_with_its_counts() -> None:
+    html = scorepage.scorecard_page(DATA)
+    words = text_of(html)
+    assert "13,250 pilot reports, 14 November 2026 to 27 November 2026." in words
+    assert "Contiguous United States" in words and "12,400 pilot reports" in words
+    assert html.count('<div class="fb-tally">') == 4 and html.count("<table") == 4
+    for lead in ("issued 6 to 9 hours before", "issued 24 to 27 hours before",
+                 "issued 6 to 12 hours before", "issued 12 to 18 hours before"):
+        assert lead in words
+    # one source's numbers, read back from the page
+    block = html[html.index('<div class="fb-tally">'):html.index('<div class="fb-tally">', html.index('<div class="fb-tally">') + 1)]
+    told = text_of(block)
+    assert "12,100 reports with a value from it: 2,650 smooth, 6,650 light, 2,800 moderate or more" in told
+    assert "Of the 2,800 reports of moderate or more turbulence, it had said moderate for 31% and at least light for 61%." in told
+    assert "Of the 2,650 reports of smooth air, it had said moderate for 5% and at least light for 17%." in told
+    assert "Ranking score 0.71" in told and "71 times in 100" in told
+    row = re.search(r'<tr><th scope="row">moderate</th>(.*?)</tr>', block, re.S)
+    assert row and [c for c in re.findall(r'<td class="num">([^<]*)</td>', row[1])] == ["2,000", "7%", "49%", "44%"]
+    assert 'width="44"' in row[1]                                   # the bar is drawn from the same shares
+
+
+def test_the_forecast_has_a_fourth_word_and_empty_cases_read_plainly() -> None:
+    html = scorepage.scorecard_page(DATA)
+    assert html.count('<th scope="row">severe</th>') == 2
+    assert "never said in this period" in html
+    assert "No ranking score yet: fewer than 30 reports of one of the two kinds." in text_of(html)
+
+
+def test_unscored_regions_say_why_and_the_limits_are_printed() -> None:
+    words = text_of(scorepage.scorecard_page(DATA))
+    assert "North Pacific" in words and scorepage.REASONS["too_few_reports"] in words
+    assert "Everywhere else" in words and scorepage.REASONS["not_collected"] in words
+    for limit in scorepage.LIMITS:
+        assert limit in words
+    assert "no report never counts as smooth air" in words
+
+
+def test_the_page_keeps_the_wording_rules() -> None:
+    html = scorepage.scorecard_page(DATA)
+    # strength words stand only inside windows of the kind that measures them
+    outside = re.sub(r'<section class="st-win ride">.*?</section>', "", html, flags=re.DOTALL)
+    assert not re.search(r"\b(light|moderate|severe)\b", text_of(outside), re.IGNORECASE)
+    assert not VERDICT.search(text_of(html))
+    assert page.NOT_OPS in html
+    assert "style=" not in html and "<style" not in html and "onclick" not in html
+
+
+def get(app, url: str):
+    out: dict = {}
+    body = b"".join(app({"REQUEST_METHOD": "GET", "PATH_INFO": url, "QUERY_STRING": "",
+                         "REMOTE_ADDR": "127.0.0.1"},
+                        lambda status, headers: out.update(status=status, headers=dict(headers))))
+    return out["status"], out["headers"], body.decode()
+
+
+def test_the_route_and_the_link_to_it(table: vrs.RouteTable, tmp_path: Path) -> None:
+    source = scorepage.Source(tmp_path / "s.json", get=lambda url: FIXTURE.read_bytes())
+    app = web.create_app(table, snapshots=None, cache=tmp_path / "c", saved=None, scorecard=source)
+    status, headers, body = get(app, "/track-record")
+    assert status.startswith("200") and "How the words held up" in body
+    assert headers["Cache-Control"] == "max-age=300" and "Content-Security-Policy" in headers
+    assert '<a href="/track-record">Track record</a>' in get(app, "/")[2]
+    bare = web.create_app(table, snapshots=None, cache=tmp_path / "c", saved=None)
+    status, headers, body = get(bare, "/track-record")
+    assert status.startswith("200") and "has not been published yet" in body
+    assert headers["Cache-Control"] == "no-store"
+
+
+def test_a_summary_with_no_day_scored_reads_as_not_published() -> None:
+    empty = {**DATA, "period": {"from": None, "to": None, "days": 0}, "regions": []}
+    assert "has not been published yet" in scorepage.scorecard_page(empty)

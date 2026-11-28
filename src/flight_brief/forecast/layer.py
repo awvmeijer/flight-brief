@@ -117,6 +117,17 @@ class TileSource:
                             lambda run: f"shear-tiles-{run:%Y-%m}", shear_tiles.tile_name,
                             shear_tiles.ShearTile.from_bytes)
 
+    def shear_run(self, run: dt.datetime):
+        """The wind-shear index tile of exactly this run, or None when there is none."""
+        found = self._newest([run], lambda r: f"shear-tiles-{r:%Y-%m}", shear_tiles.tile_name,
+                             shear_tiles.ShearTile.from_bytes)
+        return None if found is None else found[0]
+
+    def gtg_run(self, run: dt.datetime) -> Tile | None:
+        """The GTG tile of exactly this run, or None when there is none."""
+        found = self._newest([run], lambda r: f"gtg-tiles-{r:%Y-%m}", tile_name, Tile.from_bytes)
+        return None if found is None else found[0]  # type: ignore[return-value]
+
     def wx(self, as_of: dt.datetime):
         """The newest wind and storm-cloud tile known at `as_of`: (tile, run, url). Runs saved
         before the job wrote this tile have none."""

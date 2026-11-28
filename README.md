@@ -64,6 +64,17 @@ Two optional keys, read from the environment and from nowhere else:
 - **Saved briefs:** with `--saved`, every brief that renders is written once with its inputs to `<dir>/<code>/<date>/leg<leg>-<issued>-<hash>.json`, where the hash is of what was typed. `/f/{code}/{date}/{leg}/saved/{issued}-{hash}` draws that record again without reading or fetching anything, and says it is a saved brief and when it was issued.
 - **Limits:** every value is checked against a strict pattern before anything else happens; 30 brief, route and look-up pages per address per 10 minutes, kept in memory; those pages carry `noindex`; a Content-Security-Policy allows the app's own files and Mapbox's, and no inline style or script. `--behind-proxy` takes the address from `X-Forwarded-For`. The server is `wsgiref`, one request at a time.
 
+## The track record
+
+`/track-record` shows how the words of a brief held up against what pilots reported. The design calls it the scorecard; that is its name in the code.
+
+- **Unit:** one pilot report at cruise level (FL290 to FL440) that states an intensity. No report is never counted as smooth air.
+- **What it is set against:** the word a brief would have given for a medium-size airliner at that place, level and time: from the estimate (issued 6 to 9 and 24 to 27 hours before) everywhere, and from NOAA's GTG (issued 6 to 12 and 12 to 18 hours before) over the contiguous US. Matching is the recon's: the forecast time within 90 minutes, the highest value within 0.5 degree, the nearest level.
+- **What it prints,** per region and source, each with its count: for every word, how the reports split into smooth, light and moderate or more; the share of rough reports that had the word; the share of smooth reports that had it; and a ranking score (AUC).
+- **Regions:** the contiguous US and the North Pacific are scored when they have enough reports; everything else says why it is not.
+- **Where the numbers come from:** the `scorecard` workflow runs once a day. It fetches the day's pilot reports from NOAA's Aviation Weather Center, reads the saved forecast tiles, and publishes `scorecard/scorecard.json` (the summary the page draws) and `scorecard/scorecard_rows.csv.gz` (one row per report) as release assets. The page fetches the summary at most once an hour.
+- **Code:** `src/flight_brief/scorecard.py` (matching and the summary), `src/flight_brief/jobs/scorecard.py` (the job), `src/flight_brief/scorepage.py` (the page).
+
 ## Hosting on Vercel
 
 The same page runs as one Vercel function: `api/index.py` is the entry point, `vercel.json` sends every address to it, and `src/flight_brief/hosted.py` puts the app together. What differs from a laptop:
@@ -91,6 +102,7 @@ The same page runs as one Vercel function: `api/index.py` is the entry point, `v
 | `gtg-tiles` | 01:47, 07:47, 13:47, 19:47 UTC | Saves NOAA's GTG turbulence forecast for the contiguous US as compact tiles, then reads the newest one back and compares it with a direct decode at six points |
 | `shear-tiles` | 04:37, 10:37, 16:37, 22:37 UTC | Computes the Ellrod TI1 wind-shear index from each GFS run, worldwide, and saves the highest value within 0.5 degree of every grid point as one compact tile, then reads the newest one back and compares it with a direct computation at six points |
 | `route-table` | Mondays 05:23 UTC | Builds the route table and publishes it as `route-table/vrs.sqlite.gz` for the hosted page, after reading it back |
+| `scorecard` | daily 06:53 UTC | Scores the pilot reports of each finished day against the saved forecasts and publishes the track record's numbers |
 
 ## GTG tiles
 

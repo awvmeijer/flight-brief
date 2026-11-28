@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
+from . import scorepage
 from .blobstore import BlobPath
 from .forecast.layer import TileSource
 from .schedule import Schedule
@@ -72,7 +73,8 @@ def build(environ: dict[str, str] | None = None, *, routes: Path | None = None,
     return create_app(table, snapshots=None, cache=tmp / "cache",
                       saved=kept / "saved" if kept is not None else None,  # type: ignore[arg-type]
                       tiles=TileSource(tmp / "tiles", download=True), schedule=schedule,
-                      mapbox=mapbox, behind_proxy=True)
+                      mapbox=mapbox, behind_proxy=True,
+                      scorecard=scorepage.Source(tmp / "cache" / "scorecard.json"))
 
 
 _app: Callable[..., Iterable[bytes]] | None = None
