@@ -120,7 +120,11 @@ def test_gtg_beyond_18_hours_is_too_early_with_a_time_to_check_again(
     assert late
     for h in late:
         check = h.sources["gtg"].check_after
-        assert check == h.end - dt.timedelta(hours=layer.GTG_REACH_H) + layer.GTG_LAG
+        assert check is not None and check > early  # never a time already past
+        run = check - layer.GTG_LAG  # a real run, the first to reach this hour
+        assert run.hour % 6 == 0 and run.minute == 0
+        reach = dt.timedelta(hours=layer.GTG_REACH_H)
+        assert run + reach >= h.end > run - dt.timedelta(hours=6) + reach
 
 
 def test_gtg_does_not_cover_a_low_cruise_level(table: vrs.RouteTable, tmp_path: Path) -> None:
@@ -240,8 +244,12 @@ def test_hours_beyond_the_index_horizon_are_too_early(
     states = [h.sources["shear"].state for h in b.hours]
     assert states[0] == "nothing_found" and states[-1] == "too_early"
     last = b.hours[-1]
-    assert last.sources["shear"].check_after == (
-        last.end - dt.timedelta(hours=layer.SHEAR_REACH_H) + layer.SHEAR_LAG)
+    check = last.sources["shear"].check_after
+    assert check is not None and check > at  # never a time already past
+    run = check - layer.SHEAR_LAG  # a real run, the first to reach this hour
+    assert run.hour % 6 == 0 and run.minute == 0
+    reach = dt.timedelta(hours=layer.SHEAR_REACH_H)
+    assert run + reach >= last.end > run - dt.timedelta(hours=6) + reach
 
 
 def test_over_the_us_the_two_forecasts_can_disagree(
@@ -263,3 +271,23 @@ def test_an_hour_a_newer_run_would_reach_is_stale_not_too_early(
               h.end > RUN - dt.timedelta(hours=12) + dt.timedelta(hours=layer.GTG_REACH_H)}
     assert states == {"stale"}
     assert "GTG last updated 15 h ago" in render(b)
+
+
+def test_first_run_reaching_rounds_up_to_a_real_run() -> None:
+    # AA1 on 29 November: hour 4 ended 18:20; the 00Z run stops at 18:00, so it is the 06Z run
+    assert layer.first_run_reaching(utc("2026-11-29T18:20"), 18) == utc("2026-11-29T06:00")
+    assert layer.first_run_reaching(utc("2026-11-29T18:00"), 18) == utc("2026-11-29T00:00")
+    assert layer.first_run_reaching(utc("2026-11-29T00:01"), 18) == utc("2026-11-28T12:00")
+
+
+def test_gairmet_check_names_the_next_package_that_reaches_the_hour() -> None:
+    from flight_brief.brief import gairmet_check
+    # read at 06:42: the 03Z package ends at 16:30, so 17:20 waits for the 09Z one (08:45)
+    assert gairmet_check(utc("2026-11-29T17:20"), utc("2026-11-29T06:42")) == utc(
+        "2026-11-29T08:45")
+    # an hour two packages away
+    assert gairmet_check(utc("2026-11-30T00:10"), utc("2026-11-29T06:42")) == utc(
+        "2026-11-29T14:45")
+    # the 09Z package is out at 08:50, so the next is 15Z; never a time already past
+    assert gairmet_check(utc("2026-11-29T10:00"), utc("2026-11-29T08:50")) == utc(
+        "2026-11-29T14:45")

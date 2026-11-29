@@ -41,7 +41,6 @@ from .resolve import Leg
 
 # How far ahead each source can speak, in hours from the moment the brief is issued.
 SIGMET_REACH_H = 4.0  # SIGMETs are valid for hours: median 4 h in the store
-GAIRMET_REACH_H = 12.0
 REPORT_REACH_H = 6.0
 TAF_REACH_H = 30.0
 TAF_CHECK_H = 24.0  # a TAF covering a time exists about a day before it
@@ -564,7 +563,8 @@ class _Shear:
                 assert self.age is not None
                 return SourceLine(state="stale", text=(
                     f"Wind-shear index last updated {age(self.age)} ago")), None
-            return _too_early(end - timedelta(hours=layer.SHEAR_REACH_H) + layer.SHEAR_LAG), None
+            return _too_early(layer.first_run_reaching(end, layer.SHEAR_REACH_H)
+                              + layer.SHEAR_LAG), None
         got = self._values(seg)
         if not got:
             return SourceLine(state="not_covered",
@@ -629,7 +629,8 @@ class _Gtg:
                 assert self.age is not None
                 return SourceLine(state="stale",
                                   text=f"GTG last updated {age(self.age)} ago"), None
-            return _too_early(end - timedelta(hours=layer.GTG_REACH_H) + layer.GTG_LAG), None
+            return _too_early(layer.first_run_reaching(end, layer.GTG_REACH_H)
+                              + layer.GTG_LAG), None
         level = min(tile.flight_levels, key=lambda fl: abs(fl - self.cruise_fl))
         values = self._values(seg)
         if not values:
@@ -758,6 +759,21 @@ def read_gairmets(root: Path, as_of: datetime
         hazards += [from_gairmet(r, i) for i, r in enumerate(env.payload or [])
                     if r.get("hazard") == "TURB-HI"]
     return [env for _, env in found], hazards, windows
+
+
+GAIRMET_ISSUED = timedelta(minutes=15)  # a package is issued this long before its first hour
+
+
+def gairmet_check(start: datetime, as_of: datetime) -> datetime:
+    """When the first G-AIRMET package that speaks for `start` is issued. Packages start at
+    03, 09, 15 and 21 UTC, so this is later than `start` minus the reach, and it is never a
+    time that has passed."""
+    shifted = (as_of + GAIRMET_ISSUED).astimezone(UTC) - timedelta(hours=3)
+    package = (shifted.replace(minute=0, second=0, microsecond=0)
+               - timedelta(hours=shifted.hour % 6) + timedelta(hours=9))  # the next one
+    while package + timedelta(hours=awc.GAIRMET_HOURS[-1]) + HALF_WINDOW <= start:
+        package += timedelta(hours=6)
+    return package - GAIRMET_ISSUED
 
 
 def read_reports(root: Path, as_of: datetime) -> tuple[list[Envelope], list[dict[str, Any]]]:
@@ -1036,7 +1052,7 @@ def make_brief(code: str, leg: Leg, day: date, departure: datetime, as_of: datet
                     state="nothing_found",
                     text="Nothing found: no high-level turbulence area at cruise level here")
             else:
-                sources["gairmet"] = _too_early(start - timedelta(hours=GAIRMET_REACH_H))
+                sources["gairmet"] = _too_early(gairmet_check(start, as_of))
 
         mid = position_at(points, start + (end - start) / 2)
         near: list[ReportHit] = []

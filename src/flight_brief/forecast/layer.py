@@ -58,6 +58,15 @@ def runs_before(at: dt.datetime, lag: dt.timedelta, count: int) -> list[dt.datet
     return [t - dt.timedelta(hours=RUN_STEP_H * n) for n in range(count)]
 
 
+def first_run_reaching(end: dt.datetime, reach_h: float) -> dt.datetime:
+    """The first 00/06/12/18Z run whose forecast reaches `end`. Runs come in steps, so this
+    is usually later than `end` minus the reach."""
+    need = (end - dt.timedelta(hours=reach_h)).astimezone(dt.UTC)
+    run = need.replace(minute=0, second=0, microsecond=0)
+    run -= dt.timedelta(hours=run.hour % RUN_STEP_H)
+    return run if run == need else run + dt.timedelta(hours=RUN_STEP_H)
+
+
 class TileSource:
     def __init__(self, root: Path, download: bool = False, base_url: str = RELEASES,
                  get: Get | None = None):
