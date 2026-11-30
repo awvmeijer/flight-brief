@@ -90,6 +90,8 @@ The same page runs as one Vercel function: `api/index.py` is the entry point, `v
 - **What Vercel's caches keep.** The static files (for a year, at an address that carries a hash of their content), the map pictures, the airport suggestions, the home page, the world map and the track record say `s-maxage`, so repeat requests are answered without starting the app. Pages that ask a source (a route on a day, a look-up, a brief) say `no-store`. The static files are served before the route table has been downloaded, so a style sheet never waits for it.
 - **Forecast tiles** are fetched side by side while the weather sources are read, 15 seconds at most for one file, and none is started more than 25 seconds into a brief; what is late is said in the brief's notes. A run that is not published yet is not asked for again for 10 minutes.
 - **The log** has one line for each request: method, path (never the query), status and milliseconds, and for a brief the time the sources took and the time saving took.
+- **For search engines and shared links.** Every page has a description and a share card; the pages that may be indexed (home, track record, world map, privacy, and a route with no day such as `/r/AMS/GRU`) name their canonical address. `/sitemap.xml` lists them, with the routes of the fixed flights. Pages for one day or one flight stay `noindex`, and a route page for a day that is over redirects to the route's own page. The address comes from `SITE_URL`, or else from the production address Vercel gives the project.
+- **Page counts** are off unless `FLIGHT_BRIEF_ANALYTICS=vercel` is set and Web Analytics is switched on for the project in Vercel. `/privacy` says what is kept.
 - **The GRIB decoder** (`eccodes`) is needed only by the tile jobs. It is in the `dev` group and the `jobs` extra, not in the dependencies a hosted copy installs.
 
 | Variable | Set where | What it does |
@@ -97,6 +99,9 @@ The same page runs as one Vercel function: `api/index.py` is the entry point, `v
 | `BLOB_READ_WRITE_TOKEN` | by Vercel, when the Blob store is connected | saved briefs, schedule counter |
 | `AERODATABOX_KEY` | project settings, by hand | scheduled flights (only with the store) |
 | `AERODATABOX_MONTHLY_UNITS` | project settings, optional | the schedule plan's units a month (default 400) |
+| `SITE_URL` | project settings, optional | the site's own address, when it is not Vercel's production address |
+| `FLIGHT_BRIEF_ANALYTICS` | project settings, optional | `vercel` puts Vercel Web Analytics' script on the pages |
+| `GOOGLE_SITE_VERIFICATION` | project settings, optional | the value Google Search Console gives for the site |
 | `MAPBOX_TOKEN` | project settings, by hand | the maps, public `pk.` tokens only; limit the token to the site's address at Mapbox |
 | `FLIGHT_BRIEF_ROUTES_URL` | optional | another place to get the route table from |
 

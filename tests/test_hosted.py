@@ -267,3 +267,24 @@ def test_old_saved_briefs_are_found_in_the_store_wherever_they_are() -> None:
     (root / "QF1" / "2026-11-09" / "leg1-b.json").write_text("{}")
     assert web.forget_saved(root, blob.now, dt.timedelta(days=7)) == 1   # type: ignore[arg-type]
     assert list(blob.files) == ["fb/saved/QF1/2026-11-09/leg1-b.json"]
+
+
+def test_a_hosted_copy_takes_its_address_from_vercel_unless_one_is_set() -> None:
+    assert hosted.site_url({}) == ""
+    assert hosted.site_url({"VERCEL_PROJECT_PRODUCTION_URL": "brief.vercel.app"}) == "https://brief.vercel.app"
+    assert hosted.site_url({"SITE_URL": "https://brief.example/",
+                            "VERCEL_PROJECT_PRODUCTION_URL": "brief.vercel.app"}) == "https://brief.example"
+    for bad in ("http://brief.example", "https://brief.example/path", "javascript:alert(1)",
+                'https://x"><script>'):
+        assert hosted.site_url({"SITE_URL": bad}) == "", bad
+    assert hosted.verification(" abcDEF_123-xyz ") == "abcDEF_123-xyz"
+    assert hosted.verification('"><script>') == ""
+
+
+def test_page_counts_are_on_only_when_asked_for(table: vrs.RouteTable, tmp_path: Path, capsys) -> None:
+    env = {"FLIGHT_BRIEF_TMP": str(tmp_path), "SITE_URL": "https://brief.example"}
+    assert "_vercel/insights" not in get(hosted.build(env, routes=table.path), "/")[2]
+    counted = hosted.build({**env, "FLIGHT_BRIEF_ANALYTICS": "vercel"}, routes=table.path)
+    said = capsys.readouterr().err
+    assert "address https://brief.example; page counts on" in said
+    assert '<script src="/_vercel/insights/script.js" defer></script>' in get(counted, "/")[2]

@@ -270,11 +270,57 @@ def loading_veil() -> str:
 
 # --- the frame -----------------------------------------------------------------------------
 
+DESCRIPTION = ("Will your flight be smooth? Turbulence, storms and wind along your route, "
+               "hour by hour, from public forecasts and warnings, with the source of every "
+               "word. Not for flight operations.")
+SHARE_IMAGE = "share.png"   # under static/; left out of the page when the file is not there
+
+
+class Hosting:
+    """What a hosted copy knows about itself; `configure` sets it. A copy on a laptop has
+    no address of its own, counts nothing and leaves all of this out of its pages."""
+    site_url = ""        # https://example.org, no slash at the end
+    analytics = False    # Vercel Web Analytics: a script the host serves from this address
+    verification = ""    # Google Search Console's value for this site
+
+
+def configure(site_url: str = "", analytics: bool = False, verification: str = "") -> None:
+    Hosting.site_url = site_url.rstrip("/")
+    Hosting.analytics = analytics
+    Hosting.verification = verification
+
+
+def _head_extras(title: str, description: str, path: str | None, noindex: bool) -> str:
+    """The description, the address search engines should use, and the card a chat or a
+    social site shows for a link. The canonical address is only on pages that may be indexed."""
+    site = Hosting.site_url
+    out = [f'<meta name="description" content="{e(description)}">']
+    if site and path is not None and not noindex:
+        out.append(f'<link rel="canonical" href="{e(site + path)}">')
+    out += [f'<meta property="og:title" content="{e(title)}">',
+            f'<meta property="og:description" content="{e(description)}">',
+            '<meta property="og:type" content="website">',
+            f'<meta property="og:site_name" content="{e(SITE)}">']
+    shared = site and (Path(__file__).resolve().parent / "static" / SHARE_IMAGE).is_file()
+    if site and path is not None:
+        out.append(f'<meta property="og:url" content="{e(site + path)}">')
+    if shared:
+        out.append(f'<meta property="og:image" content="{e(site)}/static/{SHARE_IMAGE}?v={ASSETS}">')
+    out.append(f'<meta name="twitter:card" content="{"summary_large_image" if shared else "summary"}">')
+    if Hosting.verification:
+        out.append(f'<meta name="google-site-verification" content="{e(Hosting.verification)}">')
+    return "\n".join(out) + "\n"
+
+
 def layout(title: str, body: str, *, noindex: bool = False, mapbox: bool = False,
-           lazy: bool = False) -> str:
+           lazy: bool = False, path: str | None = None,
+           description: str = DESCRIPTION) -> str:
     """`mapbox` puts Mapbox's script and style sheet in the head. With `lazy`, only this
-    app's map script is there, and it fetches Mapbox's files when the map comes into view."""
+    app's map script is there, and it fetches Mapbox's files when the map comes into view.
+    `path` is the page's own address, for the canonical link and the share card."""
     robots = '<meta name="robots" content="noindex">\n' if noindex else ""
+    counted = ('<script src="/_vercel/insights/script.js" defer></script>\n'
+               if Hosting.analytics else "")
     eager = mapbox and not lazy
     extra_css = f'<link rel="stylesheet" href="{MAPBOX_GL}/mapbox-gl.css">\n' if eager else ""
     extra_js = ((f'<script src="{MAPBOX_GL}/mapbox-gl.js" defer></script>\n' if eager else "")
@@ -284,17 +330,18 @@ def layout(title: str, body: str, *, noindex: bool = False, mapbox: bool = False
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'{robots}'
         '<meta name="color-scheme" content="dark">\n'
-        f'<title>{e(title)}</title>\n<link rel="icon" href="data:,">\n'
+        f'<title>{e(title)}</title>\n{_head_extras(title, description, path, noindex)}'
+        f'<link rel="icon" href="/static/icon.svg?v={ASSETS}" type="image/svg+xml">\n'
         f'<link rel="stylesheet" href="/static/straat/straat.css?v={ASSETS}">\n'
         f'<link rel="stylesheet" href="/static/fb.css?v={ASSETS}">\n{extra_css}'
-        f'<script src="/static/app.js?v={ASSETS}" defer></script>\n{extra_js}'
+        f'<script src="/static/app.js?v={ASSETS}" defer></script>\n{extra_js}{counted}'
         '</head>\n<body class="fb st-night st-grid">\n<div class="fb-wrap">\n'
         '<header class="fb-top"><a class="fb-word" href="/">flight brief<i></i></a>'
         '<nav class="fb-nav"><a href="/track-record">Track record</a><a href="/map">World map</a><a href="/">Another flight</a></nav></header>\n'
         f'<main>\n{body}\n</main>\n'
         f'<footer class="fb-foot"><span><b>{e(NOT_OPS)}.</b> Weather for passengers, read from '
         'public sources; each page lists them.</span>'
-        '<span class="cap">Open source</span></footer>\n</div>\n'
+        '<span class="cap"><a href="/privacy">Privacy</a> · Open source</span></footer>\n</div>\n'
         f'{loading_veil()}\n</body>\n</html>\n')
 
 
@@ -374,6 +421,19 @@ PROMISES = (
 )
 
 
+HOME_TITLE = f"{SITE}: turbulence and weather for your flight, hour by hour"
+
+
+def _site_data() -> str:
+    """What the site is, as schema.org data for search engines. Only with an address."""
+    if not Hosting.site_url:
+        return ""
+    data = {"@context": "https://schema.org", "@type": "WebSite", "name": SITE,
+            "url": Hosting.site_url + "/", "description": DESCRIPTION}
+    blob = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+    return f'\n<script type="application/ld+json">{blob}</script>'
+
+
 def home_page(values: dict[str, str] | None = None, *, message: str | None = None,
               airports: bool = False, route: dict[str, str] | None = None,
               need_time: bool = True) -> str:
@@ -396,7 +456,9 @@ def home_page(values: dict[str, str] | None = None, *, message: str | None = Non
         f'<div class="fb-three">{promises}</div>\n'
         '<p class="fb-note">Times are the gate times on the schedule or the ones you type. '
         "Delays, cancellations and whether the flight runs that day are not tracked.</p>")
-    return layout(SITE, body, noindex=bool(message or values or route))
+    plain = not (message or values or route)
+    return layout(HOME_TITLE if plain else SITE, body + (_site_data() if plain else ""),
+                  noindex=not plain, path="/")
 
 
 def message_page(title: str, text: str) -> str:
@@ -519,6 +581,75 @@ def route_page(origin: Airport, destination: Airport, day: str,
     if not flights and numbers:
         out.append(numbers_list(numbers, origin, destination, day))
     return layout(f"{title}, {day} {DOT} {SITE}", "\n".join(out), noindex=True)
+
+
+def route_only_url(origin: str, destination: str) -> str:
+    return f"/r/{origin}/{destination}"
+
+
+def route_overview_page(origin: Airport, destination: Airport, numbers: list[RouteFlight],
+                        today: str, tomorrow: str) -> str:
+    """One route with no day: where to pick the day, and the flight numbers the route table
+    has for the pair. It asks no schedule and no weather source, so it has one address that
+    stays, which a search engine may list."""
+    a, b = origin.location, destination.location
+    title = f"{a} ({origin.iata}) to {b} ({destination.iata}): turbulence and weather by flight"
+    days = _choices([(route_url(origin.iata, destination.iata, day),
+                      f"<b>{word}</b> {e(long_date(day))}", False)
+                     for word, day in (("Today", today), ("Tomorrow", tomorrow))])
+    out = ['<a class="fb-crumb" href="/">‹ Another route</a>',
+           f'<header class="fb-route">{cap("Route")}'
+           f'<h1>{e(a)}<i>→</i><span class="vh"> to </span>{e(b)}</h1>'
+           f"<p>{e(origin.iata)} {e(origin.name)} to {e(destination.iata)} "
+           f"{e(destination.name)}</p></header>",
+           win("Pick the day", "then your flight",
+               "<p>A brief reads the forecasts and warnings for one flight on one day: "
+               "turbulence, storms and wind, hour by hour, each with its source. Forecasts "
+               f"reach about two days ahead.</p>\n{days}\n"
+               + route_form({"from": origin.iata, "to": destination.iata}))]
+    if numbers:
+        out.append(numbers_list(numbers, origin, destination, today))
+    return layout(f"{title} {DOT} {SITE}", "\n".join(out),
+                  path=route_only_url(origin.iata, destination.iata),
+                  description=(f"Turbulence, storms and wind on flights from {a} to {b}, hour "
+                               "by hour, from public forecasts and warnings. Pick your day "
+                               "and your flight. Not for flight operations."))
+
+
+PRIVACY = (
+    ("No cookies, no accounts, no advertising",
+     "This site sets no cookies, has no accounts and shows no advertising. It does not "
+     "follow you to other sites."),
+    ("What you type",
+     "The flight number, the date, the airports and the times you type are part of the page "
+     "address. The host, Vercel, records each request as any web server does: the address, "
+     "the time and the internet address it came from. This site's own log has the path of "
+     "each request, without what you typed after the question mark."),
+    ("Saved briefs",
+     "A brief that is shown is saved with what was typed for it, so the same brief can be "
+     "opened again from its link. No name and no internet address is saved with it. Saved "
+     "briefs are deleted after 7 days."),
+    ("Page counts",
+     "A hosted copy may count page views with Vercel Web Analytics. It sets no cookie, "
+     "keeps no profile of a visitor and does not follow visitors across sites."),
+    ("Maps",
+     "The maps are drawn by Mapbox. When a map loads, your browser fetches it from Mapbox, "
+     "which receives your internet address and may keep an identifier in your browser. A "
+     "map loads only when it comes into view."),
+    ("Schedules and weather",
+     "Flight times are asked of AeroDataBox and the weather of public services, by this "
+     "site and not by your browser: they do not receive your internet address."),
+)
+
+
+def privacy_page() -> str:
+    parts = "\n".join(f"<h2>{e(head)}</h2><p>{e(text)}</p>" for head, text in PRIVACY)
+    body = (f'<header class="fb-route">{cap("Privacy")}<h1>What this site keeps</h1>'
+            "<p>Little, and for a short time.</p></header>\n"
+            + win("Privacy", "plain words", parts, die="off"))
+    return layout(f"Privacy {DOT} {SITE}", body, path="/privacy",
+                  description="What Flight Brief keeps about a visit: no cookies, no accounts, "
+                              "saved briefs deleted after 7 days.")
 
 
 def departure_choice_page(code: str, day: str, choices: list[tuple[Scheduled, str]]) -> str:

@@ -56,6 +56,7 @@ FLIGHT = re.compile(r"/f/([A-Za-z0-9]{3,8})/(\d{4}-\d{2}-\d{2})/([1-9])")
 SAVED = re.compile(r"/f/([A-Z0-9]{3,8})/(\d{4}-\d{2}-\d{2})/([1-9])/saved/"
                    r"(\d{8}T\d{4}Z-[0-9a-f]{8})")
 ROUTE = re.compile(r"/r/([A-Za-z0-9]{3})/([A-Za-z0-9]{3})/(\d{4}-\d{2}-\d{2})")
+ROUTE_ONLY = re.compile(r"/r/([A-Za-z0-9]{3})/([A-Za-z0-9]{3})")   # a route with no day
 # One picture of the world map: kind, run as YYYYMMDDTHH, forecast hour, flight level (0 for
 # storm clouds). Numbers are written one way only; the tile decides which of them exist.
 FIELD = re.compile(r"/map/field/(estimate|storm)/(\d{8}T\d{2})/([1-9]\d{0,2})/(0|[1-9]\d{1,2})\.png")
@@ -107,15 +108,18 @@ REASONS = {200: "OK", 302: "Found", 303: "See Other", 400: "Bad Request", 404: "
 
 # Crawlers stay off the pages that ask a schedule or the weather sources: a route on a day,
 # a flight number's look-up, a brief. Those pages also say "noindex"; this keeps a crawler
-# from fetching them at all. "/r/" and not "/r", which would cover this file too.
+# from fetching them at all. A route with no day (/r/AMS/GRU) asks nothing and may be read:
+# the rule covers only addresses with a third part, the day.
 ROBOTS = """User-agent: *
 Disallow: /go
 Disallow: /r?
-Disallow: /r/
+Disallow: /r/*/*/
 Disallow: /f/
 Disallow: /airports
 Disallow: /map/field/
 """
+# The routes the sitemap names: the fixed flights the track record scores.
+SITEMAP_PAGES = ("/", "/track-record", "/map", "/privacy")
 
 # How long each kind of answer may be kept. `max-age` is for the visitor's browser and
 # `s-maxage` for the host's network of caches (Vercel's CDN keeps a function's answer only
@@ -138,7 +142,7 @@ log = logging.getLogger(__name__)
 Response = tuple[int, list[tuple[str, str]], str | bytes]
 STATIC = Path(__file__).resolve().parent / "static"
 TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-         ".woff2": "font/woff2"}
+         ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png"}
 
 
 def static_files(root: Path = STATIC) -> dict[str, Path]:
@@ -166,8 +170,25 @@ def no_such_file() -> Response:
 
 
 def robots_reply() -> Response:
+    site = page.Hosting.site_url
+    text = ROBOTS + (f"\nSitemap: {site}/sitemap.xml\n" if site else "")
     return 200, [("Content-Type", "text/plain; charset=utf-8"),
-                 ("Cache-Control", CACHE["static"])], ROBOTS
+                 ("Cache-Control", CACHE["static"])], text
+
+
+def sitemap_reply() -> Response | None:
+    """The pages a search engine may list, with this copy's own address. None on a copy
+    that has no address."""
+    site = page.Hosting.site_url
+    if not site:
+        return None
+    from .panel import PANEL
+    routes = sorted({page.route_only_url(f.origin, f.destination) for f in PANEL})
+    rows = "".join(f"<url><loc>{site}{path}</loc></url>\n" for path in (*SITEMAP_PAGES, *routes))
+    return 200, [("Content-Type", "application/xml; charset=utf-8"),
+                 ("Cache-Control", CACHE["static"])], (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{rows}</urlset>\n')
 
 
 def send(response: Response, environ: dict[str, Any], start_response: Callable[..., Any],
@@ -470,7 +491,7 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             if place is None:
                 matches = table.find_airports(values[side])
                 if not matches:
-                    return html(200, home(route=values, message=(
+                    return html(404, home(route=values, message=(
                         f"No airport was found for {PLACES[side]}. Try the city's name in "
                         "English or the three-letter airport code")), *quiet)
                 return html(200, page.airport_choice_page(side, matches, values), *quiet)
@@ -498,6 +519,9 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
         here = page.route_url(origin.iata, destination.iata, day)
         if match[0] != here:
             return redirect(here, 302)
+        if date.fromisoformat(day) < now().date() - timedelta(days=1):
+            # A day that is over has no flights to brief: the route's own page is the answer.
+            return redirect(page.route_only_url(origin.iata, destination.iata), 302)
         if not limiter.allow(address):
             return limited()
         flights: list[Scheduled] | None = None
@@ -517,6 +541,24 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                 f"{none}. Enter your flight number and the departure time on your booking")),
                         *quiet)
         return html(200, page.route_page(origin, destination, day, flights, numbers), *quiet)
+
+    def overview(match: re.Match[str], address: str) -> Response:
+        """A route with no day: the days to pick and the flight numbers the route table has.
+        It asks no schedule and no weather source."""
+        origin, destination = (table.airport(match[i].upper()) for i in (1, 2))
+        if origin is None or destination is None or not (origin.iata and destination.iata) \
+                or origin.code == destination.code:
+            return not_found()
+        here = page.route_only_url(origin.iata, destination.iata)
+        if match[0] != here:
+            return redirect(here, 302)
+        if not limiter.allow(address):
+            return limited()
+        today = now().date()
+        numbers = table.flights_between(origin.code, destination.code)
+        return html(200, page.route_overview_page(
+            origin, destination, numbers, today.isoformat(),
+            (today + timedelta(days=1)).isoformat()), ("Cache-Control", CACHE["live"]))
 
     def timed(values: dict[str, str], f: Scheduled) -> str:
         """The address of the brief for one scheduled departure of a typed flight number.
@@ -678,7 +720,8 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
         estimate, storm = fields.newest(now())
         body = worldmap.map_page(estimate, storm, mapbox, now(), forecasts=tiles is not None)
         if estimate is None or not mapbox:
-            return html(200, body, *quiet)
+            # not a map yet, but the same page at the same address: only not kept
+            return html(200, body, ("Cache-Control", "no-store"))
         return html(200, body, ("Cache-Control", CACHE["live"]))
 
     def field(match: re.Match[str], address: str) -> Response:
@@ -718,6 +761,13 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             return airports(query(environ) or {})
         if path == "/robots.txt":
             return robots_reply()
+        if path == "/sitemap.xml":
+            return sitemap_reply() or not_found()
+        if path == "/privacy":
+            return html(200, page.privacy_page(), ("Cache-Control", CACHE["home"]))
+        only = ROUTE_ONLY.fullmatch(path)
+        if only:
+            return overview(only, caller(environ))
         if path == "/map":
             return world(caller(environ))
         if path == "/track-record":
