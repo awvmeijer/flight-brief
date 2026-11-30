@@ -413,7 +413,7 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                behind_proxy: bool = False, tiles: TileSource | None = None,
                schedule: Schedule | None = None, mapbox: str | None = None,
                scorecard: scorepage.Source | None = None,
-               keep_saved: timedelta | None = None
+               keep_saved: timedelta | None = None, save_on_request: bool = False
                ) -> Callable[..., Iterable[bytes]]:
     """The site as a WSGI app. With `snapshots` it reads that store offline; without, it is
     live and fills `cache` through `flight_brief.live.fetch`. `now` gives the time each brief
@@ -423,7 +423,9 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
     `mapbox` is a public Mapbox token for the route map; without one the map window says so.
     `scorecard` gives the published scorecard for `/track-record`; without one that page says
     it is not published. `keep_saved`, when set, is how long a saved brief is kept: older
-    ones are deleted, a few times a day, after a brief is saved."""
+    ones are deleted, a few times a day, after a brief is saved. With `save_on_request` a
+    brief is kept only when its address is asked for with `keep=1`, which the page's "Keep a
+    copy" link does; the visitor is then sent to the saved copy."""
     limiter = RateLimit(limit, window, clock)
     forgot: list[datetime] = []   # when saved briefs were last cleared out, by this process
 
@@ -668,7 +670,8 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                         *quiet)
         made = time.perf_counter()
         saved_url = None
-        if saved is not None and result.status == "ok":
+        wanted = raw.get("keep") == "1"
+        if saved is not None and result.status == "ok" and (wanted or not save_on_request):
             ident = result.identity
             try:
                 saved_url = (f"/f/{ident.code}/{ident.date.isoformat()}/{ident.leg}/saved/"
@@ -678,7 +681,12 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             forget(errors_to)
         log.info("brief %s: sources and brief %d ms, saving %d ms", result.status,
                  (made - began) * 1000, (time.perf_counter() - made) * 1000)
-        return html(200, page.render_page(result, saved_url=saved_url, mapbox=mapbox), NOINDEX,
+        if save_on_request and wanted and saved_url:
+            return redirect(saved_url)
+        keep_url = (f"{here}{'&' if '?' in here else '?'}keep=1"
+                    if saved is not None and save_on_request and result.status == "ok" else None)
+        return html(200, page.render_page(result, saved_url=saved_url, mapbox=mapbox,
+                                          keep_url=keep_url), NOINDEX,
                     ("Cache-Control", "no-store"))
 
     def replay(match: re.Match[str]) -> Response:

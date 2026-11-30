@@ -1751,3 +1751,24 @@ def test_the_health_check_passes_while_the_site_is_behind_a_login(
     monkeypatch.setattr(health.urllib.request, "urlopen",
                         lambda request, timeout: Page(b"<h1>Something else</h1>"))
     assert health.main(["https://brief.example"]) == 1
+
+
+def test_where_briefs_are_kept_on_request_nothing_is_saved_until_the_visitor_asks(
+        table: vrs.RouteTable, tmp_path: Path) -> None:
+    app = make(table, saved=tmp_path, save_on_request=True)
+    status, _, body = get(app, SQ231_URL)
+    assert status == 200 and not list(tmp_path.rglob("*.json"))
+    assert "Saved copy of this brief" not in body
+    keep = f"{SQ231_URL}&keep=1"
+    assert keep in read(body).links and "deleted after 7 days" in text_of(body)
+    # asking keeps it and goes to the copy, which opens without reading any source
+    status, headers, _ = get(app, keep)
+    (kept,) = list(tmp_path.rglob("*.json"))
+    assert status == 303 and headers["Location"].startswith("/f/SQ231/2026-11-04/1/saved/")
+    assert kept.name == "leg1-" + headers["Location"].rsplit("/", 1)[1] + ".json"
+    status, _, body = get(app, headers["Location"])
+    assert status == 200 and "Saved brief, issued" in text_of(body)
+    # a copy that keeps every brief is unchanged: it saves and links, and has no such link
+    every = make(table, saved=tmp_path / "all")
+    body = get(every, SQ231_URL)[2]
+    assert "Saved copy of this brief" in body and "keep=1" not in body

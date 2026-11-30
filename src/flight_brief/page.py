@@ -626,9 +626,9 @@ PRIVACY = (
      "the time and the internet address it came from. This site's own log has the path of "
      "each request, without what you typed after the question mark."),
     ("Saved briefs",
-     "A brief that is shown is saved with what was typed for it, so the same brief can be "
-     "opened again from its link. No name and no internet address is saved with it. Saved "
-     "briefs are deleted after 7 days."),
+     "A brief is saved only when you ask for a copy of it. The copy holds the brief and "
+     "what was typed for it, so it can be opened again from its link. No name and no "
+     "internet address is saved with it. Saved briefs are deleted after 7 days."),
     ("Page counts",
      "A hosted copy may count page views with Vercel Web Analytics. It sets no cookie, "
      "keeps no profile of a visitor and does not follow visitors across sites."),
@@ -1059,7 +1059,8 @@ def brief_body(brief: Brief, mapbox: str | None = None) -> str:
 
 
 def render_page(brief: Brief, *, saved: bool = False, saved_url: str | None = None,
-                current_url: str | None = None, mapbox: str | None = None) -> str:
+                current_url: str | None = None, mapbox: str | None = None,
+                keep_url: str | None = None) -> str:
     """The brief page. `saved` marks a page drawn from a saved record: it says so and says
     when the brief was issued. `saved_url` is where this brief's saved copy lives. `mapbox` is
     the public Mapbox token; without one the map window says the map is not set up."""
@@ -1073,6 +1074,11 @@ def render_page(brief: Brief, *, saved: bool = False, saved_url: str | None = No
     tail = f'<p class="fb-note">Issued {e(issued)}.'
     if saved_url and not saved:
         tail += f' <a href="{e(saved_url)}">Saved copy of this brief</a>, which does not change.'
+    elif keep_url and not saved:
+        # where briefs are kept only on request: the link that asks for it
+        tail += (f' <a href="{e(keep_url)}" rel="nofollow" data-brief>Keep a copy of this '
+                 "brief</a>: it gets a link of its own, does not change, and is deleted "
+                 "after 7 days.")
     tail += "</p>"
     f = brief.flight
     title = f"{f.code} {f.origin.code} to {f.destination.code}, {brief.identity.date} {DOT} {SITE}"

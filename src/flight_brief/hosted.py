@@ -113,6 +113,8 @@ def build(environ: dict[str, str] | None = None, *, routes: Path | None = None,
                       saved=kept / "saved" if kept is not None else None,  # type: ignore[arg-type]
                       tiles=TileSource(tmp / "tiles", download=True), schedule=schedule,
                       mapbox=mapbox, behind_proxy=True, keep_saved=KEEP,
+                      # the store counts writes by the month: a brief is kept when asked for
+                      save_on_request=True,
                       scorecard=scorepage.Source(tmp / "cache" / "scorecard.json"))
 
 
