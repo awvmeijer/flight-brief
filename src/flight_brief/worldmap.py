@@ -311,6 +311,10 @@ def _controls(shown: list[dict], start: int, estimate: Run, level: int, storm: b
         "</div>")
 
 
+ABOUT = ("A world map of estimated turbulence and forecast storm clouds at cruise level, "
+         "6 to 54 hours ahead, from NOAA's global forecast. An estimate, labelled as one.")
+
+
 def map_page(estimate: Run | None, storm: Run | None, mapbox: str | None, now: datetime, *,
              forecasts: bool = True) -> str:
     """The world map page. `estimate` and `storm` are the newest tiles (`Fields.newest`),
@@ -329,7 +333,8 @@ def map_page(estimate: Run | None, storm: Run | None, mapbox: str | None, now: d
     if estimate is None:
         body = page.win("World map", "no forecast file",
                         f"<p>{e(NOT_YET if forecasts else TURNED_OFF)}</p>", die="off")
-        return page.layout(title, f"{sheet}{head}{body}\n{about}", noindex=True)
+        return page.layout(title, f"{sheet}{head}{body}\n{about}", path="/map",
+                           description=ABOUT)
     foot = f"<span>Estimate: GFS run of {e(day_hhmm(estimate.run))}</span>"
     foot += (f"<span>Storm clouds: GFS run of {e(day_hhmm(storm.run))}</span>" if storm
              else "<span>Storm clouds: no forecast file yet</span>")
@@ -340,7 +345,8 @@ def map_page(estimate: Run | None, storm: Run | None, mapbox: str | None, now: d
         body = page.win("World map", "map not set up",
                         f'<div class="fb-map empty" role="img" aria-label="{label}">'
                         f"<p>{e(NOT_SET_UP)}</p></div>", foot=foot, die="off", kind="flush")
-        return page.layout(title, f"{sheet}{head}{body}\n{about}", noindex=True)
+        return page.layout(title, f"{sheet}{head}{body}\n{about}", path="/map",
+                           description=ABOUT)
     shown = frames(estimate, storm)
     start = min(range(len(shown)), key=lambda i: abs(
         estimate.run + timedelta(hours=shown[i]["hour"]) - now))
@@ -357,4 +363,5 @@ def map_page(estimate: Run | None, storm: Run | None, mapbox: str | None, now: d
         + f'<script type="application/json" id="fb-world-data">{blob}</script>'
         f'<script src="/static/worldmap.js?v={ASSETS}" defer></script>',
         foot=foot, kind="flush")
-    return page.layout(title, f"{sheet}{head}{body}\n{about}", mapbox=True)
+    return page.layout(title, f"{sheet}{head}{body}\n{about}", mapbox=True, path="/map",
+                       description=ABOUT)

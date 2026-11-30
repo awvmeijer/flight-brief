@@ -278,6 +278,10 @@ def _day(text: str) -> str:
     return datetime.fromisoformat(text).strftime("%-d %B %Y")
 
 
+ABOUT = ("How Flight Brief's words held up: each forecast word, smooth to severe, checked "
+         "against what pilots reported in the air. The method, the numbers and the limits.")
+
+
 def scorecard_page(data: dict[str, Any] | None) -> str:
     title = f"Track record {page.DOT} {page.SITE}"
     head = ('<section class="fb-route">' + page.cap("Track record")
@@ -288,7 +292,7 @@ def scorecard_page(data: dict[str, Any] | None) -> str:
         body = page.win("Track record", "not published yet",
                         "<p>The track record has not been published yet. It is worked out once a "
                         "day from pilot reports and the saved forecasts.</p>", die="off")
-        return page.layout(title, f"{head}\n{body}", noindex=True)
+        return page.layout(title, f"{head}\n{body}", path="/track-record", description=ABOUT)
     period, n = data["period"], data["reports"]
     made = datetime.fromisoformat(data["made_at"].replace("Z", "+00:00"))
     summary = page.win(
@@ -313,4 +317,5 @@ def scorecard_page(data: dict[str, Any] | None) -> str:
                       '<ul class="fb-unknown">'
                       + "".join(f"<li>{page.e(x)}</li>" for x in LIMITS) + "</ul>",
                       die="off", kind="ride")
-    return page.layout(title, f"{head}\n{summary}\n{regions}\n{_panel(data.get('panel'))}\n{limits}")
+    return page.layout(title, f"{head}\n{summary}\n{regions}\n{_panel(data.get('panel'))}\n{limits}",
+                       path="/track-record", description=ABOUT)

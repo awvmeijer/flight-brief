@@ -15,7 +15,10 @@ What differs from `brief-web` on a laptop:
 - The caller's address is read from X-Forwarded-For.
 
 Settings, all from the environment: `AERODATABOX_KEY`, `MAPBOX_TOKEN`,
-`BLOB_READ_WRITE_TOKEN`, and optionally `AERODATABOX_MONTHLY_UNITS` (the schedule plan's
+`BLOB_READ_WRITE_TOKEN`, and optionally `SITE_URL` (this copy's own address, for canonical
+links, share cards and the sitemap; by default the production address Vercel gives the
+project), `FLIGHT_BRIEF_ANALYTICS=vercel` (put Vercel Web Analytics' script on the pages),
+`GOOGLE_SITE_VERIFICATION`, `AERODATABOX_MONTHLY_UNITS` (the schedule plan's
 units a month, default 400), `FLIGHT_BRIEF_ROUTES_URL` (another place to get the route table
 from) and `FLIGHT_BRIEF_TMP` (the temporary folder, default /tmp/flight-brief).
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import gzip
 import logging
+import re
 import os
 import shutil
 import sys
@@ -35,7 +39,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
-from . import scorepage
+from . import page, scorepage
 from .blobstore import BlobPath
 from .forecast.layer import TileSource
 from .schedule import KEEP, Schedule
@@ -66,6 +70,20 @@ def monthly_units(text: str, default: int = 400) -> int:
     return int(text) if text.strip().isdigit() and 0 < int(text) <= 1_000_000 else default
 
 
+def site_url(env: Any) -> str:
+    """This copy's own address: `SITE_URL` when set, else the production address Vercel
+    gives the project. Empty when neither is a plain https address."""
+    given = (env.get("SITE_URL") or "").strip().rstrip("/")
+    if not given and (env.get("VERCEL_PROJECT_PRODUCTION_URL") or "").strip():
+        given = "https://" + env["VERCEL_PROJECT_PRODUCTION_URL"].strip().rstrip("/")
+    return given if re.fullmatch(r"https://[A-Za-z0-9.-]{4,100}", given) else ""
+
+
+def verification(text: str) -> str:
+    """Google Search Console's value, when it looks like one."""
+    return text.strip() if re.fullmatch(r"[A-Za-z0-9_-]{10,100}", text.strip()) else ""
+
+
 def build(environ: dict[str, str] | None = None, *, routes: Path | None = None,
           blob: Any = None) -> Callable[..., Iterable[bytes]]:
     env = os.environ if environ is None else environ
@@ -80,12 +98,16 @@ def build(environ: dict[str, str] | None = None, *, routes: Path | None = None,
                 if key and kept is not None else None)
     token = env.get("MAPBOX_TOKEN", "").strip()
     mapbox = token if token.startswith("pk.") else None
+    site = site_url(env)
+    page.configure(site_url=site, analytics=env.get("FLIGHT_BRIEF_ANALYTICS", "") == "vercel",
+                   verification=verification(env.get("GOOGLE_SITE_VERIFICATION", "")))
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format="%(levelname)s %(name)s: %(message)s")
     print(f"Flight Brief hosted: route table {table.path}; "
           f"kept files {'in the blob store' if stored else 'off (no BLOB_READ_WRITE_TOKEN)'}; "
           f"schedules {f'on, {units} units a month' if schedule else 'off'}; "
-          f"map {'on' if mapbox else 'off (not a public token)' if token else 'off'}",
+          f"map {'on' if mapbox else 'off (not a public token)' if token else 'off'}; "
+          f"address {site or 'not set'}; page counts {'on' if page.Hosting.analytics else 'off'}",
           file=sys.stderr, flush=True)
     return create_app(table, snapshots=None, cache=tmp / "cache",
                       saved=kept / "saved" if kept is not None else None,  # type: ignore[arg-type]

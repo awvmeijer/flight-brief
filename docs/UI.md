@@ -164,4 +164,4 @@ source only", never "low confidence". Times always name their zone.
 ## What the browser contacts
 
 The app's own host, and Mapbox when a token is set (map tiles, style and the map script). Nothing
-else: no analytics, no web fonts from a third party.
+else: no web fonts from a third party, no cookies. A hosted copy may count page views with Vercel Web Analytics (decided 30 November 2026): its script is served from the site's own address, sets no cookie and follows nobody across sites; `/privacy` says so.

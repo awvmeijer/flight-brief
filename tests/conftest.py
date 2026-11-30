@@ -23,6 +23,13 @@ def no_tile_downloads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("FLIGHT_BRIEF_TILES", str(tmp_path / "no-tiles"))
 
 
+@pytest.fixture(autouse=True)
+def no_address_of_its_own() -> None:
+    """Each test starts as a copy on a laptop: no site address, no page counts."""
+    from flight_brief import page
+    page.configure()
+
+
 @pytest.fixture(scope="session")
 def table(tmp_path_factory: pytest.TempPathFactory) -> vrs.RouteTable:
     """The route table built from the committed VRS slice."""

@@ -354,7 +354,9 @@ def test_without_a_token_the_page_says_the_map_is_not_set_up(
         table: vrs.RouteTable, tmp_path: Path) -> None:
     keep(tmp_path, shear_tile())
     status, headers, body = get(make(table, tmp_path, mapbox=None), "/map")
-    assert status == 200 and headers["X-Robots-Tag"] == "noindex"
+    # not a map yet, so not kept; but the page's address is the same either way
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert "X-Robots-Tag" not in headers
     assert headers["Referrer-Policy"] == "no-referrer"
     reader = read(body)
     html = body.decode()

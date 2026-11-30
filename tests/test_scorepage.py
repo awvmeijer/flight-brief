@@ -49,7 +49,8 @@ def test_a_failed_fetch_uses_the_copy_on_disk_and_without_one_there_is_none(tmp_
 
 def test_the_page_says_so_when_nothing_is_published() -> None:
     html = scorepage.scorecard_page(None)
-    assert "has not been published yet" in html and 'name="robots" content="noindex"' in html
+    # the same page at the same address whether or not it is published: never "noindex"
+    assert "has not been published yet" in html and 'content="noindex"' not in html
     assert "<table" not in html
 
 

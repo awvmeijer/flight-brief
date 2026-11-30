@@ -682,7 +682,7 @@ def test_headers_keep_the_page_closed_and_unindexed(table: vrs.RouteTable) -> No
             reader = sealed(body)
             mapped = token and url == SQ231_URL
             sheets = [value for tag, name, value in reader.attrs
-                      if tag == "link" and name == "href" and value != "data:,"]
+                      if tag == "link" and name == "href" and "/icon.svg" not in value]
             assert sheets == own
             assert [s["attrs"].get("src") for s in reader.scripts] == [
                 f"/static/app.js?v={page.ASSETS}"] + (
@@ -762,7 +762,7 @@ def test_the_apps_own_files_are_served_and_nothing_else_under_static(
     served = web.static_files()
     assert {"/static/fb.css", "/static/app.js", "/static/map.js",
             "/static/straat/straat.css"} <= set(served)
-    assert all(re.fullmatch(r"/static/[a-z0-9/_.\-]+\.(css|js|woff2)", url)
+    assert all(re.fullmatch(r"/static/[a-z0-9/_.\-]+\.(css|js|woff2|svg|png)", url)
                and ".." not in url and path.is_relative_to(web.STATIC)
                for url, path in served.items())
 
@@ -1163,7 +1163,8 @@ def test_a_place_with_no_airport_and_the_same_airport_twice_give_the_form_again(
         table: vrs.RouteTable) -> None:
     app = make(table)
     status, headers, body = get(app, "/r?from=Atlantis&to=O%27Hare&date=2026-11-04")
-    assert status == 200 and headers["X-Robots-Tag"] == "noindex"
+    # nothing was found, and the answer says so in its status too
+    assert status == 404 and headers["X-Robots-Tag"] == "noindex"
     assert "No airport was found for the place you are flying from" in text_of(body)
     assert fields(body, "/r") == {"from": "Atlantis", "to": "O'Hare", "date": "2026-11-04"}
     assert fields(body, "/go") == {} and "O&#x27;Hare" in body
@@ -1173,7 +1174,7 @@ def test_a_place_with_no_airport_and_the_same_airport_twice_give_the_form_again(
         status, headers, body = get(app, url)
         assert status in (400, 404) and 'role="alert"' in body, url
         assert headers["X-Robots-Tag"] == "noindex"
-    for url in ("/r/SIN/SYD", "/r/SIN/SYD/2026-11-04/", "/r/SINGAPORE/SYD/2026-11-04",
+    for url in ("/r/SIN/SYD/2026-11-04/", "/r/SINGAPORE/SYD/2026-11-04",
                 "/r/%3Cb%3E/SYD/2026-11-04", "/r/"):
         assert get(app, url)[0] == 404, url
 
@@ -1467,7 +1468,7 @@ def test_robots_txt_keeps_crawlers_off_the_pages_that_ask_a_source(table: vrs.Ro
     assert status == 200 and headers["Content-Type"].startswith("text/plain")
     lines = body.splitlines()
     assert lines[0] == "User-agent: *"
-    for kept_off in ("/go", "/r/", "/r?", "/f/", "/airports", "/map/field/"):
+    for kept_off in ("/go", "/r/*/*/", "/r?", "/f/", "/airports", "/map/field/"):
         assert f"Disallow: {kept_off}" in lines
     # and not a rule so wide that it covers this file, the home page or the track record
     assert not any(line in ("Disallow: /", "Disallow: /r", "Disallow: /track-record")
@@ -1478,9 +1479,13 @@ def test_a_route_on_a_day_far_from_today_asks_no_schedule(
         table: vrs.RouteTable, tmp_path: Path) -> None:
     schedule, gateway = scheduled(tmp_path)
     app = make(table, schedule=schedule)
-    for day in ("2099-01-01", "2026-10-01", "2026-11-08"):
+    for day in ("2099-01-01", "2026-11-08"):
         status, _, body = get(app, f"/r/SIN/SYD/{day}")
         assert status == 200 and "Flight numbers on this route" in text_of(body)
+    # a day that is over goes to the route's own page, which has no day
+    status, headers, _ = get(app, "/r/SIN/SYD/2026-10-01")
+    assert (status, headers["Location"]) == (302, "/r/SIN/SYD")
+    for day in ("2099-01-01", "2026-10-01", "2026-11-08"):
         status, _, body = get(app, f"/go?code=SQ231&date={day}")
         assert status == 400 and "Enter the departure time" in text_of(body)
     assert gateway.asked == [] and schedule.units_spent() == 0
@@ -1573,3 +1578,102 @@ def test_a_static_file_that_is_not_there_is_a_small_answer_the_caches_keep(
         status, headers, body = get(app, "/static/straat/fonts/not-here.woff2")
         assert (status, body) == (404, "Not found\n")
         assert headers["Cache-Control"] == web.CACHE["static"]
+
+
+# --- search: what a search engine and a shared link are given ----------------------------------
+
+def head_of(body: str) -> str:
+    return body[:body.index("</head>")]
+
+
+def test_a_copy_with_no_address_names_none_and_counts_nothing(table: vrs.RouteTable) -> None:
+    app = make(table)
+    head = head_of(get(app, "/")[2])
+    assert f'<meta name="description" content="{page.DESCRIPTION}">' in head
+    assert '<meta property="og:title"' in head and 'name="twitter:card" content="summary"' in head
+    for absent in ("canonical", "og:url", "og:image", "_vercel", "google-site-verification",
+                   "ld+json"):
+        assert absent not in get(app, "/")[2], absent
+    assert get(app, "/sitemap.xml")[0] == 404
+    assert "Sitemap:" not in get(app, "/robots.txt")[2]
+
+
+def test_a_hosted_copy_names_its_address_on_the_pages_that_may_be_indexed(
+        table: vrs.RouteTable) -> None:
+    page.configure("https://brief.example/", analytics=True, verification="abcDEF_123-xyz")
+    app = make(table)
+    for url, path in (("/", "/"), ("/?airports=1", "/"), ("/track-record", "/track-record"),
+                      ("/map", "/map"), ("/privacy", "/privacy"), ("/r/SIN/SYD", "/r/SIN/SYD")):
+        status, headers, body = get(app, url)
+        head = head_of(body)
+        assert status == 200 and "X-Robots-Tag" not in headers, url
+        assert f'<link rel="canonical" href="https://brief.example{path}">' in head, url
+        assert f'<meta property="og:url" content="https://brief.example{path}">' in head, url
+        assert 'content="noindex"' not in head, url
+        assert '<script src="/_vercel/insights/script.js" defer></script>' in head, url
+        assert '<meta name="google-site-verification" content="abcDEF_123-xyz">' in head, url
+        assert head.count("<title>") == 1 and head.count('name="description"') == 1
+    # a page that is not to be indexed has no canonical address
+    assert "canonical" not in get(app, SQ231_URL)[2]
+    assert "canonical" not in get(app, "/r/SIN/SYD/2026-11-04")[2]
+    # the home page says what the site is, as data
+    block = re.search(r'<script type="application/ld\+json">(.*?)</script>', get(app, "/")[2])
+    assert block and json.loads(block[1]) == {
+        "@context": "https://schema.org", "@type": "WebSite", "name": "Flight Brief",
+        "url": "https://brief.example/", "description": page.DESCRIPTION}
+
+
+def test_the_sitemap_lists_the_pages_that_stay_and_robots_points_to_it(
+        table: vrs.RouteTable) -> None:
+    page.configure("https://brief.example")
+    app = make(table)
+    status, headers, body = get(app, "/sitemap.xml")
+    assert status == 200 and headers["Content-Type"].startswith("application/xml")
+    listed = re.findall(r"<loc>(.*?)</loc>", body)
+    assert listed[:4] == [f"https://brief.example{p}" for p in ("/", "/track-record", "/map",
+                                                                "/privacy")]
+    assert "https://brief.example/r/JFK/LAX" in listed and len(listed) == len(set(listed))
+    # nothing with a day, a query or a flight in it
+    assert not [u for u in listed if re.search(r"\d{4}-\d{2}|\?|/f/", u)]
+    assert get(app, "/robots.txt")[2].rstrip().endswith("Sitemap: https://brief.example/sitemap.xml")
+
+
+def test_a_route_with_no_day_is_a_page_that_asks_no_source(
+        table: vrs.RouteTable, tmp_path: Path) -> None:
+    schedule, gateway = scheduled(tmp_path)
+    app = make(table, schedule=schedule)
+    status, headers, body = get(app, "/r/SIN/SYD")
+    text = text_of(body)
+    assert status == 200 and headers["Cache-Control"] == web.CACHE["live"]
+    assert "<title>Singapore (SIN) to Sydney (SYD): turbulence and weather by flight" in body
+    assert "Singapore to Sydney" in " ".join(text.split()).replace("→", "")
+    links = read(body).links
+    assert "/r/SIN/SYD/2026-11-03" in links and "/r/SIN/SYD/2026-11-04" in links
+    assert "Flight numbers on this route" in text and "SQ231" in text
+    assert fields(body, "/r")["from"] == "SIN" and fields(body, "/r")["to"] == "SYD"
+    assert gateway.asked == []
+    # other spellings go to the one address; unknown airports and a route to itself are not pages
+    assert get(app, "/r/sin/syd")[1]["Location"] == "/r/SIN/SYD"
+    assert get(app, "/r/SIN/ZZZ")[0] == 404 and get(app, "/r/SIN/SIN")[0] == 404
+
+
+def test_the_privacy_page_says_what_is_kept_and_every_page_links_to_it(
+        table: vrs.RouteTable) -> None:
+    app = make(table)
+    status, headers, body = get(app, "/privacy")
+    text = text_of(body)
+    assert status == 200 and "X-Robots-Tag" not in headers
+    for said in ("no cookies", "deleted after 7 days", "Mapbox", "Vercel"):
+        assert said.lower() in text.lower(), said
+    sealed(body)
+    for url in ("/", SQ231_URL, "/track-record", "/nope"):
+        assert "/privacy" in read(get(app, url)[2]).links, url
+
+
+def test_the_icon_is_a_file_of_the_app(table: vrs.RouteTable) -> None:
+    app = make(table)
+    body = get(app, "/")[2]
+    assert f'<link rel="icon" href="/static/icon.svg?v={page.ASSETS}" type="image/svg+xml">' in body
+    status, headers, icon = get(app, "/static/icon.svg")
+    assert status == 200 and headers["Content-Type"] == "image/svg+xml" and icon.startswith("<svg")
+    assert "<script" not in icon
