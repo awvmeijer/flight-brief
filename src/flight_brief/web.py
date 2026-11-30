@@ -117,6 +117,7 @@ Disallow: /r/*/*/
 Disallow: /f/
 Disallow: /airports
 Disallow: /map/field/
+Disallow: /health.json
 """
 # The routes the sitemap names: the fixed flights the track record scores.
 SITEMAP_PAGES = ("/", "/track-record", "/map", "/privacy")
@@ -134,6 +135,8 @@ CACHE = {
     "picture": "public, max-age=3600, s-maxage=86400",   # one run, hour and level: never changes
     "suggest": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
     "missing": "public, max-age=60, s-maxage=300",
+    # counting the units asks the store, so the host's caches answer for an hour
+    "health": "public, max-age=60, s-maxage=3600",
 }
 TILE_BUDGET_S = 25.0   # after this long into a brief no forecast tile download starts
 
@@ -737,6 +740,32 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             return not_found()
         return 200, [("Content-Type", "image/png"), ("Cache-Control", CACHE["picture"])], data
 
+    def health() -> Response:
+        """The site's own numbers, for `health.py`: schedule units, the newest forecast run
+        and the age of the track record. A part this copy does not have is left out."""
+        at = now()
+
+        def age_h(then: datetime | None) -> float | None:
+            return None if then is None else round((at - then).total_seconds() / 3600, 1)
+
+        out: dict[str, Any] = {"at": at.isoformat(timespec="minutes")}
+        if schedule is not None:
+            out["units"] = schedule.usage()
+        if tiles is not None:
+            run = fields.newest(at)[0]
+            out["forecast"] = {"run": run.run.isoformat(timespec="minutes") if run else None,
+                               "age_h": age_h(run.run if run else None)}
+        if scorecard is not None:
+            data, made = scorecard.load(), None
+            try:
+                made = datetime.fromisoformat(str((data or {})["made_at"]).replace("Z", "+00:00"))
+            except (KeyError, ValueError):
+                made = None
+            out["track_record"] = {"made_at": made.isoformat(timespec="minutes") if made else None,
+                                   "age_h": age_h(made)}
+        return 200, [("Content-Type", "application/json; charset=utf-8"), NOINDEX,
+                     ("Cache-Control", CACHE["health"])], json.dumps(out)
+
     def respond(environ: dict[str, Any]) -> Response:
         method = environ.get("REQUEST_METHOD", "GET")
         if method not in ("GET", "HEAD"):
@@ -761,6 +790,8 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             return airports(query(environ) or {})
         if path == "/robots.txt":
             return robots_reply()
+        if path == "/health.json":
+            return health()
         if path == "/sitemap.xml":
             return sitemap_reply() or not_found()
         if path == "/privacy":
