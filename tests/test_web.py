@@ -1677,3 +1677,77 @@ def test_the_icon_is_a_file_of_the_app(table: vrs.RouteTable) -> None:
     status, headers, icon = get(app, "/static/icon.svg")
     assert status == 200 and headers["Content-Type"] == "image/svg+xml" and icon.startswith("<svg")
     assert "<script" not in icon
+
+
+# --- health: the site's own numbers, and what counts as wrong ----------------------------------
+
+def test_the_health_answer_has_the_units_and_leaves_out_what_this_copy_lacks(
+        table: vrs.RouteTable, tmp_path: Path) -> None:
+    status, headers, body = get(make(table), "/health.json")
+    assert status == 200 and headers["Content-Type"].startswith("application/json")
+    assert headers["X-Robots-Tag"] == "noindex" and "s-maxage=3600" in headers["Cache-Control"]
+    assert json.loads(body) == {"at": "2026-11-03T23:00+00:00"}
+    schedule, gateway = scheduled(tmp_path, [])
+    app = make(table, schedule=schedule)
+    get(app, "/go?code=SQ231&date=2026-11-04")   # one paid question: 2 units
+    units = json.loads(get(app, "/health.json")[2])["units"]
+    assert units == {"countable": True, "month": 2, "today": 2, "monthly_limit": 400,
+                     "left_now": schedule.units_left()}
+    assert len(gateway.asked) == 1   # asking how the site is costs nothing
+
+
+def test_what_the_health_check_calls_wrong() -> None:
+    from flight_brief import health
+
+    well = {"at": "x", "units": {"countable": True, "month": 100, "today": 4,
+                                 "monthly_limit": 400, "left_now": 22},
+            "forecast": {"run": "x", "age_h": 9.5}, "track_record": {"made_at": "x", "age_h": 20}}
+    assert health.problems(well) == [] and health.problems({"at": "x"}) == []
+    wrong = {"units": {"countable": True, "month": 320, "today": 30, "monthly_limit": 400,
+                       "left_now": 0},
+             "forecast": {"run": "x", "age_h": 19.0}, "track_record": {"made_at": None, "age_h": None}}
+    said = health.problems(wrong)
+    assert len(said) == 4
+    assert said[0] == "320 of 400 schedule units are spent this month."
+    assert "look-ups are off" in said[1] and "19 hours old" in said[2] and "not published" in said[3]
+    assert health.problems({"units": {"countable": False, "monthly_limit": 400}}) == [
+        "The schedule units cannot be counted, so flight look-ups are off."]
+    assert health.problems({"forecast": {"run": None, "age_h": None}}) == [
+        "The site has no forecast run."]
+
+
+def test_the_health_check_passes_while_the_site_is_behind_a_login(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import urllib.error
+
+    from flight_brief import health
+
+    def refuse(request: Any, timeout: float) -> None:
+        raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", None, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(health.urllib.request, "urlopen", refuse)
+    assert health.main(["https://brief.example/"]) == 0
+    assert "behind a login" in capsys.readouterr().out
+
+    class Page:
+        headers = {"Content-Type": "text/html; charset=utf-8"}
+
+        def __init__(self, body: bytes) -> None:
+            self.body = body
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *a: Any) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return self.body
+
+    # the login can also answer 200 with its own page; any other page that is not JSON is wrong
+    monkeypatch.setattr(health.urllib.request, "urlopen",
+                        lambda request, timeout: Page(b"<title>Log in to Vercel</title>"))
+    assert health.main(["https://brief.example"]) == 0
+    monkeypatch.setattr(health.urllib.request, "urlopen",
+                        lambda request, timeout: Page(b"<h1>Something else</h1>"))
+    assert health.main(["https://brief.example"]) == 1

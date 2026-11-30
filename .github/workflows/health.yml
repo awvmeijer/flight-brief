@@ -1,0 +1,27 @@
+# Asks the hosted site how it is, a few times a day. The site answers at
+# /health.json with its own numbers (schedule units spent, newest forecast run,
+# age of the track record). When something is wrong this job fails, and GitHub
+# writes to the repository's owner: that is the whole alarm.
+#
+# While the site is behind Vercel's login the answer is 401 and the job passes.
+# Scheduled runs can start late or be skipped, so an alarm can be hours late.
+name: health
+
+on:
+  schedule:
+    - cron: "17 1,7,13,19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ask the site
+        run: python3 src/flight_brief/health.py "${SITE_URL}"
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://flight-brief-tech-factory.vercel.app' }}

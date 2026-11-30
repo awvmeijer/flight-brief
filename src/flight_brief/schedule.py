@@ -243,6 +243,18 @@ class Schedule:
         return max(0, min(self.monthly_units - self.margin - month,
                           self.day_allowance(month, today) - today))
 
+    def usage(self) -> dict[str, Any]:
+        """The count as the site's health answer gives it. `countable` is False when the
+        store cannot say, which is also when nothing is sent."""
+        try:
+            month, today = self._counted()
+        except OSError:
+            return {"countable": False, "monthly_limit": self.monthly_units}
+        left = max(0, min(self.monthly_units - self.margin - month,
+                          self.day_allowance(month, today) - today))
+        return {"countable": True, "month": month, "today": today,
+                "monthly_limit": self.monthly_units, "left_now": left}
+
     def near(self, day: date) -> bool:
         """Whether `day` is close enough to today to be asked for."""
         return -BEHIND_DAYS <= (day - self.now().date()).days <= AHEAD_DAYS
