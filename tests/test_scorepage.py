@@ -144,7 +144,7 @@ def test_the_route_and_the_link_to_it(table: vrs.RouteTable, tmp_path: Path) -> 
     app = web.create_app(table, snapshots=None, cache=tmp_path / "c", saved=None, scorecard=source)
     status, headers, body = get(app, "/track-record")
     assert status.startswith("200") and "How the words held up" in body
-    assert headers["Cache-Control"] == "max-age=300" and "Content-Security-Policy" in headers
+    assert headers["Cache-Control"] == web.CACHE["live"] and "Content-Security-Policy" in headers
     assert '<a href="/track-record">Track record</a>' in get(app, "/")[2]
     bare = web.create_app(table, snapshots=None, cache=tmp_path / "c", saved=None)
     status, headers, body = get(bare, "/track-record")

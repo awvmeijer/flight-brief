@@ -40,7 +40,7 @@ from .blobstore import BlobPath
 from .forecast.layer import TileSource
 from .schedule import KEEP, Schedule
 from .vrs import RouteTable
-from .web import create_app
+from .web import create_app, create_light_app, light
 
 ROUTES_URL = "https://github.com/awvmeijer/flight-brief/releases/download/route-table/vrs.sqlite.gz"
 USER_AGENT = "flight-brief/0.3 (hosted page)"
@@ -54,7 +54,7 @@ def fetch_routes(path: Path, url: str, opener: Callable[..., Any] = urllib.reque
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_suffix(f".{os.getpid()}.part")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
-    with opener(request, timeout=60) as reply, gzip.open(reply) as packed, part.open("wb") as out:
+    with opener(request, timeout=20) as reply, gzip.open(reply) as packed, part.open("wb") as out:
         shutil.copyfileobj(packed, out, 1 << 20)
     part.replace(path)
     return path
@@ -95,6 +95,7 @@ def build(environ: dict[str, str] | None = None, *, routes: Path | None = None,
 
 
 _app: Callable[..., Iterable[bytes]] | None = None
+_light = create_light_app()   # the static files: needs no route table, so it never waits
 
 
 PATH_KEY = "__path"   # vercel.json's rewrite puts the address that was asked for here
@@ -115,6 +116,9 @@ def asked(environ: dict[str, Any]) -> dict[str, Any]:
 def app(environ: dict[str, Any], start_response: Callable[..., Any]) -> Iterable[bytes]:
     """The WSGI app, built on the first request and kept for the instance's life."""
     global _app  # noqa: PLW0603
+    environ = asked(environ)
     if _app is None:
+        if light(environ.get("PATH_INFO", "")):
+            return _light(environ, start_response)
         _app = build()
-    return _app(asked(environ), start_response)
+    return _app(environ, start_response)

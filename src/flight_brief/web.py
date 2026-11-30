@@ -29,6 +29,7 @@ echoed unless it passed. Brief pages are rate-limited per address and are not in
 import argparse
 import hashlib
 import json
+import logging
 import os
 import re
 import sys
@@ -116,6 +117,24 @@ Disallow: /airports
 Disallow: /map/field/
 """
 
+# How long each kind of answer may be kept. `max-age` is for the visitor's browser and
+# `s-maxage` for the host's network of caches (Vercel's CDN keeps a function's answer only
+# when it says `s-maxage`), which then answers without starting the app. A page that asks a
+# source, or that depends on who asks, says `no-store`.
+CACHE = {
+    # a static file asked for with this build's `?v=`: the address changes when the file does
+    "versioned": "public, max-age=31536000, s-maxage=31536000, immutable",
+    "static": "public, max-age=86400, s-maxage=86400",
+    "home": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+    "live": "public, max-age=300, s-maxage=300, stale-while-revalidate=600",
+    "picture": "public, max-age=3600, s-maxage=86400",   # one run, hour and level: never changes
+    "suggest": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
+    "missing": "public, max-age=60, s-maxage=300",
+}
+TILE_BUDGET_S = 25.0   # after this long into a brief no forecast tile download starts
+
+log = logging.getLogger(__name__)
+
 Response = tuple[int, list[tuple[str, str]], str | bytes]
 STATIC = Path(__file__).resolve().parent / "static"
 TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -127,6 +146,63 @@ def static_files(root: Path = STATIC) -> dict[str, Path]:
     request can only ever name a file that was there when the app started."""
     return {"/static/" + path.relative_to(root).as_posix(): path
             for path in sorted(root.rglob("*")) if path.is_file() and path.suffix in TYPES}
+
+
+def static_reply(files: dict[str, Path], path: str, query: str) -> Response | None:
+    """A static file, or None when `path` is not one."""
+    if path not in files:
+        return None
+    kept = CACHE["versioned" if query == f"v={page.ASSETS}" else "static"]
+    return 200, [("Content-Type", TYPES[files[path].suffix]), ("Cache-Control", kept)], \
+        files[path].read_bytes()
+
+
+def no_such_file() -> Response:
+    """A static file that is not there, said in a few bytes and kept by the caches. A style
+    sheet may name a font this copy does not have (the Switzer files are not in the
+    repository); every page view would otherwise ask the app for it again."""
+    return 404, [("Content-Type", "text/plain; charset=utf-8"),
+                 ("Cache-Control", CACHE["static"])], "Not found\n"
+
+
+def robots_reply() -> Response:
+    return 200, [("Content-Type", "text/plain; charset=utf-8"),
+                 ("Cache-Control", CACHE["static"])], ROBOTS
+
+
+def send(response: Response, environ: dict[str, Any], start_response: Callable[..., Any],
+         referrer: tuple[str, str], started: float) -> Iterable[bytes]:
+    """Send one answer with the headers every answer carries, and log the path (never the
+    query: it holds what the visitor typed), the status and how long it took."""
+    status, headers, body = response
+    data = body if isinstance(body, bytes) else body.encode("utf-8")
+    start_response(f"{status} {REASONS[status]}",
+                   [*headers, *SECURITY, referrer, ("Content-Length", str(len(data)))])
+    log.info("%s %s %d %d ms", environ.get("REQUEST_METHOD", "GET"),
+             environ.get("PATH_INFO", "") or "/", status, (time.perf_counter() - started) * 1000)
+    return [] if environ.get("REQUEST_METHOD") == "HEAD" else [data]
+
+
+def create_light_app() -> Callable[..., Iterable[bytes]]:
+    """Only the answers that need no route table: the static files and robots.txt. A hosted
+    copy uses it before the table has been downloaded, so a style sheet never waits for it."""
+    files = static_files()
+
+    def app(environ: dict[str, Any], start_response: Callable[..., Any]) -> Iterable[bytes]:
+        started = time.perf_counter()
+        path = environ.get("PATH_INFO", "") or "/"
+        reply = robots_reply() if path == "/robots.txt" else static_reply(
+            files, path, environ.get("QUERY_STRING", ""))
+        if reply is None or environ.get("REQUEST_METHOD", "GET") not in ("GET", "HEAD"):
+            reply = no_such_file()
+        return send(reply, environ, start_response, ("Referrer-Policy", "no-referrer"), started)
+
+    return app
+
+
+def light(path: str) -> bool:
+    """Whether `create_light_app` answers this path."""
+    return path.startswith("/static/") or path == "/robots.txt"
 
 
 def utc_now() -> datetime:
@@ -360,7 +436,7 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
 
     def not_found() -> Response:
         return html(404, page.message_page("Page not found", "There is nothing at this address."),
-                    NOINDEX)
+                    NOINDEX, ("Cache-Control", CACHE["missing"]))
 
     def refused(values: dict[str, str], errors: list[str]) -> Response:
         return html(400, home(values, message=". ".join(errors),
@@ -526,10 +602,15 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                     "snapshot directory."), NOINDEX, ("Cache-Control", "no-store"))
             root, fetch = cache, live.fetch
         req = _request(values)
+        began, at = time.perf_counter(), now()
         try:
             if tiles is not None:
                 tiles.errors.clear()
-            result = request_brief(req, table, root, now(), fetch, tiles)
+                if tiles.download:
+                    # The forecast tiles are fetched while the weather sources are read,
+                    # not after them, and none is started late in the request.
+                    tiles.warm(at, TILE_BUDGET_S)
+            result = request_brief(req, table, root, at, fetch, tiles)
         except Exception:  # noqa: BLE001  a source that is down must not show a stack trace
             traceback.print_exc(file=errors_to)
             return html(502, page.message_page(
@@ -540,6 +621,7 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             status = 400 if result.status in ("invalid", "error") else 200
             return html(status, page.problem_page(result, values, need_time=schedule is None),
                         *quiet)
+        made = time.perf_counter()
         saved_url = None
         if saved is not None and result.status == "ok":
             ident = result.identity
@@ -549,6 +631,8 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             except OSError:
                 saved_url = None   # the brief is still shown; it is only not kept
             forget(errors_to)
+        log.info("brief %s: sources and brief %d ms, saving %d ms", result.status,
+                 (made - began) * 1000, (time.perf_counter() - made) * 1000)
         return html(200, page.render_page(result, saved_url=saved_url, mapbox=mapbox), NOINDEX,
                     ("Cache-Control", "no-store"))
 
@@ -579,7 +663,7 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                  if 2 <= len(text) <= MAX_LONG and PLACE.fullmatch(text) else [])
         body = json.dumps([{"iata": a.iata, "city": a.location, "name": a.name} for a in found])
         return 200, [("Content-Type", "application/json; charset=utf-8"), NOINDEX,
-                     ("Cache-Control", "max-age=3600")], body
+                     ("Cache-Control", CACHE["suggest"])], body
 
     def caller(environ: dict[str, Any]) -> str:
         """The address a request is counted against."""
@@ -595,7 +679,7 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
         body = worldmap.map_page(estimate, storm, mapbox, now(), forecasts=tiles is not None)
         if estimate is None or not mapbox:
             return html(200, body, *quiet)
-        return html(200, body, ("Cache-Control", "max-age=300"))
+        return html(200, body, ("Cache-Control", CACHE["live"]))
 
     def field(match: re.Match[str], address: str) -> Response:
         """One picture of the world map. A picture drawn before is served as it is; drawing
@@ -608,8 +692,7 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
             data = fields.draw(*key, now())
         if data is None:
             return not_found()
-        return 200, [("Content-Type", "image/png"),
-                     ("Cache-Control", "public, max-age=3600")], data
+        return 200, [("Content-Type", "image/png"), ("Cache-Control", CACHE["picture"])], data
 
     def respond(environ: dict[str, Any]) -> Response:
         method = environ.get("REQUEST_METHOD", "GET")
@@ -622,24 +705,25 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
         if path == "/":
             text = environ.get("QUERY_STRING", "")
             if text in ("", "airports=1"):
-                return html(200, home(airports=bool(text)), ("Cache-Control", "max-age=300"))
+                return html(200, home(airports=bool(text)), ("Cache-Control", CACHE["home"]))
             # A link from a route page: the flight-number form with what is known filled in.
             values, _ = validate(query(environ) or {}, need=())
             return html(200, home(values, airports="from" in values and "to" in values), *quiet)
-        if path in files:
-            return 200, [("Content-Type", TYPES[files[path].suffix]),
-                         ("Cache-Control", "max-age=86400")], files[path].read_bytes()
+        static = static_reply(files, path, environ.get("QUERY_STRING", ""))
+        if static is not None:
+            return static
+        if path.startswith("/static/") and path.endswith(".woff2"):
+            return no_such_file()
         if path == "/airports":
             return airports(query(environ) or {})
         if path == "/robots.txt":
-            return 200, [("Content-Type", "text/plain; charset=utf-8"),
-                         ("Cache-Control", "max-age=86400")], ROBOTS
+            return robots_reply()
         if path == "/map":
             return world(caller(environ))
         if path == "/track-record":
             data = scorecard.load() if scorecard is not None else None
             return html(200, scorepage.scorecard_page(data),
-                        ("Cache-Control", "max-age=300" if data else "no-store"))
+                        ("Cache-Control", CACHE["live"] if data else "no-store"))
         field_match = FIELD.fullmatch(path)
         if field_match:
             return field(field_match, caller(environ))
@@ -664,11 +748,8 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
         return flight(flight_match, raw, address, errors_to)
 
     def app(environ: dict[str, Any], start_response: Callable[..., Any]) -> Iterable[bytes]:
-        status, headers, body = respond(environ)
-        data = body if isinstance(body, bytes) else body.encode("utf-8")
-        start_response(f"{status} {REASONS[status]}",
-                       [*headers, *SECURITY, referrer, ("Content-Length", str(len(data)))])
-        return [] if environ.get("REQUEST_METHOD") == "HEAD" else [data]
+        started = time.perf_counter()
+        return send(respond(environ), environ, start_response, referrer, started)
 
     return app
 

@@ -1,14 +1,43 @@
 /* The route on a Mapbox globe, in the 3DREAMS night style. The page gives the data as JSON in
-   #fb-map-data; this file only draws it. Without a token or without WebGL the window keeps the
-   sentence the server put there. */
+   #fb-map-data; this file only draws it. Mapbox's own script and style sheet are large, so they
+   are fetched when the map comes near the screen, not with the page. Without a token or
+   without WebGL the window keeps the sentence the server put there. */
 (function () {
   "use strict";
   var holder = document.getElementById("fb-map");
   var raw = document.getElementById("fb-map-data");
-  if (!holder || !raw || !window.mapboxgl) { return; }
+  if (!holder || !raw) { return; }
   var data;
   try { data = JSON.parse(raw.textContent); } catch (err) { return; }
-  if (!data.token || !mapboxgl.supported || !mapboxgl.supported()) { return; }
+  if (!data.token || !data.gl) { return; }
+
+  var asked = false;
+  function fetchMapbox() {
+    if (asked) { return; }
+    asked = true;
+    var sheet = document.createElement("link");
+    sheet.rel = "stylesheet";
+    sheet.href = data.gl + "/mapbox-gl.css";
+    document.head.appendChild(sheet);
+    var script = document.createElement("script");
+    script.src = data.gl + "/mapbox-gl.js";
+    script.onload = draw;
+    document.head.appendChild(script);
+  }
+  if ("IntersectionObserver" in window) {
+    var watch = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) {
+        watch.disconnect();
+        fetchMapbox();
+      }
+    }, { rootMargin: "400px" });
+    watch.observe(holder);
+  } else {
+    fetchMapbox();
+  }
+
+  function draw() {
+  if (!window.mapboxgl || !mapboxgl.supported || !mapboxgl.supported()) { return; }
 
   var GREEN = "#39ff14", AMBER = "#e8962c", INK = "#ffffff", GROUND = "#06090f";
   mapboxgl.accessToken = data.token;
@@ -97,4 +126,5 @@
       new mapboxgl.Marker({ element: el, anchor: "bottom-left" }).setLngLat(a.at).addTo(map);
     });
   });
+  }
 })();
