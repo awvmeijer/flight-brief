@@ -37,7 +37,7 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Callable, Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -47,7 +47,7 @@ from . import page, scorepage, worldmap
 from .brief import Brief
 from .resolve import normalise, resolve
 from .forecast.layer import TileSource, default_root
-from .schedule import Schedule, Scheduled
+from .schedule import KEEP, Schedule, Scheduled
 from .service import BriefRequest, Problem, request_brief
 from .vrs import RouteTable
 
@@ -103,6 +103,18 @@ NOINDEX = ("X-Robots-Tag", "noindex")
 REASONS = {200: "OK", 302: "Found", 303: "See Other", 400: "Bad Request", 404: "Not Found",
            405: "Method Not Allowed", 429: "Too Many Requests", 502: "Bad Gateway",
            503: "Service Unavailable"}
+
+# Crawlers stay off the pages that ask a schedule or the weather sources: a route on a day,
+# a flight number's look-up, a brief. Those pages also say "noindex"; this keeps a crawler
+# from fetching them at all. "/r/" and not "/r", which would cover this file too.
+ROBOTS = """User-agent: *
+Disallow: /go
+Disallow: /r?
+Disallow: /r/
+Disallow: /f/
+Disallow: /airports
+Disallow: /map/field/
+"""
 
 Response = tuple[int, list[tuple[str, str]], str | bytes]
 STATIC = Path(__file__).resolve().parent / "static"
@@ -235,17 +247,39 @@ def saved_path(root: Path, code: str, day: str, leg: int | str, name: str) -> Pa
 
 
 def save(root: Path, brief: Brief, req: BriefRequest) -> str:
-    """Write the brief record with its inputs, once. Returns the saved brief's name."""
+    """Write the brief record with its inputs. Returns the saved brief's name. The name holds
+    the minute of issue and a hash of the inputs, so writing it twice writes the same thing;
+    it is written without first asking the store whether it is there."""
     name = saved_id(brief, req)
     ident = brief.identity
     path = saved_path(root, ident.code, ident.date.isoformat(), ident.leg, name)
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part = path.with_suffix(f".{os.getpid()}.part")
-        part.write_text(json.dumps({"request": req.model_dump(exclude_none=True),
-                                    "brief": brief.record()}, indent=1), encoding="utf-8")
-        part.replace(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(f".{os.getpid()}.part")
+    part.write_text(json.dumps({"request": req.model_dump(exclude_none=True),
+                                "brief": brief.record()}, indent=1), encoding="utf-8")
+    part.replace(path)
     return name
+
+
+FORGET_EVERY = timedelta(hours=6)
+FORGET_AT_MOST = 200   # files deleted in one go, so one request never waits long
+
+
+def forget_saved(root: Path, now: datetime, keep: timedelta) -> int:
+    """Delete the saved briefs written `keep` or longer ago; how many went. A saved brief
+    holds the times a schedule gave, which may not be kept longer than the schedule's own
+    files (`schedule.KEEP`)."""
+    gone = 0
+    for path in root.rglob("*.json"):
+        written = getattr(path, "modified", None)   # blobstore.BlobPath knows it
+        if written is None:
+            written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+        if now - written >= keep:
+            path.unlink(missing_ok=True)
+            gone += 1
+            if gone >= FORGET_AT_MOST:
+                break
+    return gone
 
 
 # --- the app -------------------------------------------------------------------------------
@@ -278,7 +312,8 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                clock: Callable[[], float] = time.monotonic,
                behind_proxy: bool = False, tiles: TileSource | None = None,
                schedule: Schedule | None = None, mapbox: str | None = None,
-               scorecard: scorepage.Source | None = None
+               scorecard: scorepage.Source | None = None,
+               keep_saved: timedelta | None = None
                ) -> Callable[..., Iterable[bytes]]:
     """The site as a WSGI app. With `snapshots` it reads that store offline; without, it is
     live and fills `cache` through `flight_brief.live.fetch`. `now` gives the time each brief
@@ -287,8 +322,23 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
     `schedule`, when set, gives the flights of a route and the time of a flight number.
     `mapbox` is a public Mapbox token for the route map; without one the map window says so.
     `scorecard` gives the published scorecard for `/track-record`; without one that page says
-    it is not published."""
+    it is not published. `keep_saved`, when set, is how long a saved brief is kept: older
+    ones are deleted, a few times a day, after a brief is saved."""
     limiter = RateLimit(limit, window, clock)
+    forgot: list[datetime] = []   # when saved briefs were last cleared out, by this process
+
+    def forget(errors_to: Any) -> None:
+        if saved is None or keep_saved is None or (forgot and now() - forgot[-1] < FORGET_EVERY):
+            return
+        forgot[:] = [now()]
+        try:
+            gone = forget_saved(saved, now(), keep_saved)
+            if gone:
+                print(f"saved briefs: {gone} older than {keep_saved.days} days deleted",
+                      file=errors_to)
+        except OSError:
+            traceback.print_exc(file=errors_to)
+
     files = static_files()
     # A Mapbox token limited to certain sites is checked against the page's origin, so with a
     # map the browser may send the origin, and only the origin: never the flight's address.
@@ -418,6 +468,12 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
         assert schedule is not None
         if not limiter.allow(address):
             return limited()
+        # Only a number of an airline the route table knows is worth a paid question. The
+        # number itself may be new to the table (a schedule knows flights it lacks), but a
+        # made-up airline would spend units to learn nothing.
+        code = normalise(values["code"])
+        if code is None or not table.airlines(code.airline):
+            return refused(values, [MISSING["dep"]])
         try:
             found = schedule.flight(values["code"], date.fromisoformat(values["date"]))
         except Exception:  # noqa: BLE001  the passenger can still type the time
@@ -492,6 +548,7 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                              f"{save(saved, result, req)}")
             except OSError:
                 saved_url = None   # the brief is still shown; it is only not kept
+            forget(errors_to)
         return html(200, page.render_page(result, saved_url=saved_url, mapbox=mapbox), NOINDEX,
                     ("Cache-Control", "no-store"))
 
@@ -574,6 +631,9 @@ def create_app(table: RouteTable, *, snapshots: Path | None, cache: Path, saved:
                          ("Cache-Control", "max-age=86400")], files[path].read_bytes()
         if path == "/airports":
             return airports(query(environ) or {})
+        if path == "/robots.txt":
+            return 200, [("Content-Type", "text/plain; charset=utf-8"),
+                         ("Cache-Control", "max-age=86400")], ROBOTS
         if path == "/map":
             return world(caller(environ))
         if path == "/track-record":
@@ -664,7 +724,9 @@ def main(argv: list[str] | None = None) -> int:
                      mapbox=os.environ.get("MAPBOX_TOKEN", "").strip() or None,
                      scorecard=(scorepage.Source(args.cache / "scorecard.json")
                                 if args.snapshots is None else None),
-                     now=(lambda: fixed) if fixed else utc_now, behind_proxy=args.behind_proxy)
+                     now=(lambda: fixed) if fixed else utc_now, behind_proxy=args.behind_proxy,
+                     # a saved brief holds a schedule's times, kept no longer than its files
+                     keep_saved=KEEP if schedule else None)
     with make_server(args.host, args.port, app) as server:
         mode = f"snapshots {args.snapshots}" if args.snapshots else "live"
         print(f"Flight Brief on http://{args.host}:{server.server_port}/ ({mode})", flush=True)

@@ -13,8 +13,14 @@ module is careful with them:
 
 - a whole airport-day is kept in one file, whatever destination was asked for, and a flight
   number's day in another. A file younger than `TTL` answers without a call;
-- a ledger file per calendar month counts the units of every call sent, answered or not, and
-  no call is sent that would take the month over `monthly_units - margin`;
+- every call sent, answered or not, first writes one small file under `units/YYYY-MM/`. The
+  month's count is the number of those files, so two copies of the app counting at the same
+  moment cannot lose each other's calls. No call is sent that would take the month over
+  `monthly_units - margin`, or the day over its share (see `Schedule.units_left`);
+- when the count cannot be read, nothing is sent: a store that fails stops the spending;
+- only days near today are asked for (`BEHIND_DAYS` back to `AHEAD_DAYS` ahead): a date far
+  away costs nothing, whoever asks for it;
+- after the gateway answers that the allowance is used up, nothing is sent for `PAUSE`;
 - one plain call per request, ten seconds at most, no retries.
 
 Their terms (5.5) allow keeping their data for seven days: every write deletes the files
@@ -27,9 +33,13 @@ Built against their published OpenAPI description. Two things in it shape the pa
 may be missing. The times are read as written, "2026-11-20 12:15+01:00" or with a `T`.
 """
 
+import calendar
 import json
+import logging
+import math
 import os
 import re
+import secrets
 import threading
 import urllib.error
 import urllib.request
@@ -59,10 +69,19 @@ BOARD = {"direction": "Departure", "withLeg": "true", "withCancelled": "false",
 HALVES = (("00:00", "11:59"), ("12:00", "23:59"))
 GONE = ("Canceled", "CanceledUncertain")
 LOCAL = re.compile(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})")
+# A day may spend this many times its even share of what the month has left, so a quiet day
+# pays for a busy one and one bad day cannot spend the month.
+DAILY_SHARE = 2
+# The days a schedule is asked for, counted from today's date in UTC. A local day can be a
+# day ahead of the UTC one, which is why this is one more than the two days a brief reaches.
+BEHIND_DAYS, AHEAD_DAYS = 1, 3
+PAUSE = timedelta(hours=1)  # after the gateway says the allowance is used up
+
+log = logging.getLogger(__name__)
 
 # (address, headers) -> (HTTP status, body). Raises OSError when there was no answer.
 Get = Callable[[str, dict[str, str]], tuple[int, str]]
-Reason = Literal["no_key", "quota", "failed", "not_found"]
+Reason = Literal["no_key", "quota", "failed", "not_found", "not_near"]
 
 
 class Scheduled(BaseModel):
@@ -81,9 +100,10 @@ class Scheduled(BaseModel):
 
 
 class Unavailable(BaseModel):
-    """Why there is no schedule: `no_key`, no key was given; `quota`, the month's units are
-    used up, here or at the gateway; `failed`, the call did not give an answer that could be
-    read; `not_found`, the source does not know the flight number on that day."""
+    """Why there is no schedule: `no_key`, no key was given; `quota`, the units of the month
+    or of the day are used up, here or at the gateway, or they could not be counted; `failed`,
+    the call did not give an answer that could be read; `not_found`, the source does not know
+    the flight number on that day; `not_near`, the day is too far from today to be asked for."""
     reason: Reason
 
 
@@ -169,33 +189,77 @@ def _tidy(found: list[Scheduled]) -> list[Scheduled]:
 
 class Schedule:
     """Schedules read through `get`, kept in the folder `root`. `key` is the RapidAPI key;
-    without one every question is answered `Unavailable("no_key")` and nothing is sent."""
+    without one every question is answered `Unavailable("no_key")` and nothing is sent.
+    `daily_share` is how many times its even share of the month a day may spend; None leaves
+    only the month's limit."""
 
     def __init__(self, key: str | None, root: Path, get: Get | None = None,
                  now: Callable[[], datetime] = utc_now, monthly_units: int = 400,
-                 margin: int = 20) -> None:
+                 margin: int = 20, daily_share: int | None = DAILY_SHARE) -> None:
         self.key, self.root, self.get, self.now = key, root, get or http_get, now
-        self.monthly_units, self.margin = monthly_units, margin
+        self.monthly_units, self.margin, self.daily_share = monthly_units, margin, daily_share
         self.lock = threading.Lock()
+        self.paused_until: datetime | None = None
 
     # the ledger
 
     def _ledger(self) -> Path:
-        return self.root / f"units-{self.now():%Y-%m}.json"
+        return self.root / "units" / f"{self.now():%Y-%m}"
+
+    def _counted(self) -> tuple[int, int]:
+        """Units counted this calendar month and today (UTC). Raises OSError when the store
+        cannot say; a month with no calls yet counts as zero."""
+        now = self.now()
+        names = [path.name for path in self._ledger().glob("*.json")]
+        return (UNITS * len(names),
+                UNITS * sum(name.startswith(f"{now:%d}-") for name in names))
 
     def units_spent(self) -> int:
-        """Units counted in this calendar month (UTC)."""
-        try:
-            return int(json.loads(self._ledger().read_text(encoding="utf-8"))["spent"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return 0
+        """Units counted in this calendar month (UTC). Raises OSError when they cannot be
+        counted."""
+        return self._counted()[0]
+
+    def units_today(self) -> int:
+        return self._counted()[1]
+
+    def day_allowance(self, month: int, today: int) -> int:
+        """Units today may spend in all: `daily_share` times an even share, over the days the
+        month has left, of what was unspent when the day began. Without a share, the month."""
+        if self.daily_share is None:
+            return self.monthly_units
+        now = self.now()
+        days_left = calendar.monthrange(now.year, now.month)[1] - now.day + 1
+        open_at_dawn = max(0, self.monthly_units - self.margin - (month - today))
+        return math.ceil(open_at_dawn / days_left) * self.daily_share
 
     def units_left(self) -> int:
-        """Units that may still be spent this month before the margin is reached."""
-        return max(0, self.monthly_units - self.margin - self.units_spent())
+        """Units that may be spent now: what the month has left before the margin, and no
+        more than the day has left. Zero when the units cannot be counted."""
+        try:
+            month, today = self._counted()
+        except OSError:
+            log.warning("aerodatabox refused: the unit count could not be read")
+            return 0
+        return max(0, min(self.monthly_units - self.margin - month,
+                          self.day_allowance(month, today) - today))
+
+    def near(self, day: date) -> bool:
+        """Whether `day` is close enough to today to be asked for."""
+        return -BEHIND_DAYS <= (day - self.now().date()).days <= AHEAD_DAYS
+
+    def _open(self, needed: int, what: str) -> Reason | None:
+        """Why `needed` units may not be spent now, or None when they may."""
+        if self.paused_until is not None and self.now() < self.paused_until:
+            log.warning("aerodatabox refused %s: paused after the gateway's quota answer", what)
+            return "quota"
+        left = self.units_left()
+        if left < needed:
+            log.warning("aerodatabox refused %s: %d units needed, %d left", what, needed, left)
+            return "quota"
+        return None
 
     def _write(self, path: Path, record: dict[str, Any]) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_suffix(f".{os.getpid()}.part")
         part.write_text(json.dumps(record, indent=1), encoding="utf-8")
         part.replace(path)
@@ -203,19 +267,25 @@ class Schedule:
     def _call(self, path: str, params: dict[str, str]) -> list[Any] | dict[str, Any] | Reason:
         """One call, counted before it is sent. The reply's JSON, an empty list when the
         source answers that it has nothing, or the reason there is no answer."""
+        now = self.now()
         try:
-            self._write(self._ledger(), {"spent": self.units_spent() + UNITS})
+            self._write(self._ledger() / f"{now:%d-%H%M%S}-{secrets.token_hex(4)}.json",
+                        {"units": UNITS, "at": now.isoformat(timespec="seconds")})
         except OSError:
+            log.warning("aerodatabox refused: the call could not be counted")
             return "failed"   # a call that cannot be counted is not sent
         headers = {"X-RapidAPI-Key": self.key or "", "X-RapidAPI-Host": HOST,
                    "Accept": "application/json", "User-Agent": USER_AGENT}
         try:
             status, body = self.get(f"{BASE}{path}?{urlencode(params)}", headers)
         except (OSError, ValueError):
+            log.info("aerodatabox spent %d units: no answer", UNITS)
             return "failed"
+        log.info("aerodatabox spent %d units: status %d", UNITS, status)
         if status == 204:
             return []
         if status == 429:
+            self.paused_until = now + PAUSE
             return "quota"
         if status == 404:
             return "not_found"
@@ -254,7 +324,7 @@ class Schedule:
         """Delete every kept schedule older than `KEEP`. A file that cannot be read goes too."""
         for path in self.root.glob("*.json"):
             if path.name.startswith("units-"):
-                continue
+                continue   # the counter of an earlier version
             # A store that knows when a file was written (blobstore.BlobPath) spares the
             # read: a file written less than `KEEP` ago cannot hold an older answer.
             written = getattr(path, "modified", None)
@@ -278,18 +348,28 @@ class Schedule:
         for `TTL`, whatever the destination."""
         if not self.key:
             return Unavailable(reason="no_key")
+        if not self.near(day):
+            return Unavailable(reason="not_near")
         start = (origin.icao or origin.code).upper()
         path = self.root / f"board-{start}-{day.isoformat()}.json"
+        # The first half of the day, kept when the second half's call failed, so the next
+        # request pays for one call and not two.
+        half = self.root / f"half-{start}-{day.isoformat()}.json"
         with self.lock:
             found = self._kept(path)
             if found is None:
-                if self.units_left() < UNITS * len(HALVES):
-                    return Unavailable(reason="quota")
-                found = []
-                for first, last in HALVES:
-                    reply = self._call(f"/flights/airports/icao/{start}/{day}T{first}/"
+                first = self._kept(half)
+                todo = HALVES[1:] if first is not None else HALVES
+                why = self._open(UNITS * len(todo), f"board {start} {day}")
+                if why:
+                    return Unavailable(reason=why)
+                found = list(first or [])
+                for begin, last in todo:
+                    reply = self._call(f"/flights/airports/icao/{start}/{day}T{begin}/"
                                        f"{day}T{last}", BOARD)
                     if isinstance(reply, str):
+                        if first is None and (begin, last) != HALVES[0]:
+                            self._keep(half, found)   # the first half was answered just now
                         return Unavailable(reason="failed" if reply == "not_found" else reply)
                     rows = reply.get("departures") if isinstance(reply, dict) else reply
                     found += [f for item in rows or [] if (f := parse(item, start))]
@@ -307,12 +387,15 @@ class Schedule:
         number = normalise(code)
         if number is None:
             return Unavailable(reason="not_found")
+        if not self.near(day):
+            return Unavailable(reason="not_near")
         path = self.root / f"number-{number}-{day.isoformat()}.json"
         with self.lock:
             found = self._kept(path)
             if found is None:
-                if self.units_left() < UNITS:
-                    return Unavailable(reason="quota")
+                why = self._open(UNITS, f"number {number} {day}")
+                if why:
+                    return Unavailable(reason=why)
                 reply = self._call(f"/flights/number/{quote(str(number))}/{day}",
                                    {"dateLocalRole": "Departure"})
                 if reply == "not_found":

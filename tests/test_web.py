@@ -1453,3 +1453,67 @@ def test_the_new_pages_keep_the_wording_rules_and_every_header(
         assert "http://" not in html and "mapbox" not in html, name
         outside = set(re.findall(r'(?:href|src|action)="(https?:[^"]*)"', html))
         assert outside <= {"https://aerodatabox.com/"}, name
+
+
+# --- caps: what a visitor or a crawler cannot make the page spend -----------------------------
+
+def test_robots_txt_keeps_crawlers_off_the_pages_that_ask_a_source(table: vrs.RouteTable) -> None:
+    status, headers, body = get(make(table), "/robots.txt")
+    assert status == 200 and headers["Content-Type"].startswith("text/plain")
+    lines = body.splitlines()
+    assert lines[0] == "User-agent: *"
+    for kept_off in ("/go", "/r/", "/r?", "/f/", "/airports", "/map/field/"):
+        assert f"Disallow: {kept_off}" in lines
+    # and not a rule so wide that it covers this file, the home page or the track record
+    assert not any(line in ("Disallow: /", "Disallow: /r", "Disallow: /track-record")
+                   for line in lines)
+
+
+def test_a_route_on_a_day_far_from_today_asks_no_schedule(
+        table: vrs.RouteTable, tmp_path: Path) -> None:
+    schedule, gateway = scheduled(tmp_path)
+    app = make(table, schedule=schedule)
+    for day in ("2099-01-01", "2026-10-01", "2026-11-08"):
+        status, _, body = get(app, f"/r/SIN/SYD/{day}")
+        assert status == 200 and "Flight numbers on this route" in text_of(body)
+        status, _, body = get(app, f"/go?code=SQ231&date={day}")
+        assert status == 400 and "Enter the departure time" in text_of(body)
+    assert gateway.asked == [] and schedule.units_spent() == 0
+
+
+def test_a_number_of_an_airline_nobody_knows_asks_no_schedule(
+        table: vrs.RouteTable, tmp_path: Path) -> None:
+    schedule, gateway = scheduled(tmp_path)
+    app = make(table, schedule=schedule)
+    status, _, body = get(app, "/go?code=ZZ9999&date=2026-11-04")
+    assert status == 400 and "Enter the departure time" in text_of(body)
+    assert gateway.asked == [] and schedule.units_spent() == 0
+
+
+def test_saved_briefs_older_than_the_limit_are_deleted(tmp_path: Path) -> None:
+    import os
+
+    now = utc("2026-11-10T12:00")
+    old, young = tmp_path / "SQ231" / "2026-11-01" / "leg1-a.json", \
+        tmp_path / "SQ231" / "2026-11-09" / "leg1-b.json"
+    for path, age in ((old, timedelta(days=7, minutes=1)), (young, timedelta(days=6, hours=23))):
+        path.parent.mkdir(parents=True)
+        path.write_text("{}", encoding="utf-8")
+        os.utime(path, ((now - age).timestamp(),) * 2)
+    assert web.forget_saved(tmp_path, now, timedelta(days=7)) == 1
+    assert not old.exists() and young.exists()
+
+
+def test_the_page_clears_out_old_saved_briefs_after_saving_one(
+        table: vrs.RouteTable, tmp_path: Path) -> None:
+    import os
+
+    old = tmp_path / "QF1" / "2026-10-20" / "leg1-old.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}", encoding="utf-8")
+    os.utime(old, (utc("2026-10-20T00:00").timestamp(),) * 2)
+    for keep, gone in ((None, False), (timedelta(days=7), True)):
+        app = make(table, saved=tmp_path, keep_saved=keep)
+        assert get(app, "/f/SQ231/2026-11-04/1?dep=07:40")[0] == 200
+        assert old.exists() is not gone
+    assert len(list((tmp_path / "SQ231" / "2026-11-04").iterdir())) == 1  # the new one stays

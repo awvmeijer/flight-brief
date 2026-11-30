@@ -15,12 +15,17 @@ What differs from `brief-web` on a laptop:
 - The caller's address is read from X-Forwarded-For.
 
 Settings, all from the environment: `AERODATABOX_KEY`, `MAPBOX_TOKEN`,
-`BLOB_READ_WRITE_TOKEN`, and optionally `FLIGHT_BRIEF_ROUTES_URL` (another place to get the
-route table from) and `FLIGHT_BRIEF_TMP` (the temporary folder, default /tmp/flight-brief).
+`BLOB_READ_WRITE_TOKEN`, and optionally `AERODATABOX_MONTHLY_UNITS` (the schedule plan's
+units a month, default 400), `FLIGHT_BRIEF_ROUTES_URL` (another place to get the route table
+from) and `FLIGHT_BRIEF_TMP` (the temporary folder, default /tmp/flight-brief).
+
+The Mapbox token is sent to every visitor's browser, so only a public one is used: a token
+that does not start with `pk.` is left out and the maps stay off.
 """
 from __future__ import annotations
 
 import gzip
+import logging
 import os
 import shutil
 import sys
@@ -33,7 +38,7 @@ from urllib.parse import parse_qsl, urlencode
 from . import scorepage
 from .blobstore import BlobPath
 from .forecast.layer import TileSource
-from .schedule import Schedule
+from .schedule import KEEP, Schedule
 from .vrs import RouteTable
 from .web import create_app
 
@@ -55,6 +60,12 @@ def fetch_routes(path: Path, url: str, opener: Callable[..., Any] = urllib.reque
     return path
 
 
+def monthly_units(text: str, default: int = 400) -> int:
+    """The plan's units a month as set in the environment; the default when that is not a
+    whole number between 1 and a million."""
+    return int(text) if text.strip().isdigit() and 0 < int(text) <= 1_000_000 else default
+
+
 def build(environ: dict[str, str] | None = None, *, routes: Path | None = None,
           blob: Any = None) -> Callable[..., Iterable[bytes]]:
     env = os.environ if environ is None else environ
@@ -64,16 +75,22 @@ def build(environ: dict[str, str] | None = None, *, routes: Path | None = None,
     stored = bool(env.get("BLOB_READ_WRITE_TOKEN", "").strip()) or blob is not None
     kept = BlobPath(KEPT, blob) if stored else None
     key = env.get("AERODATABOX_KEY", "").strip()
-    schedule = Schedule(key, kept / "schedule") if key and kept is not None else None  # type: ignore[arg-type]
-    mapbox = env.get("MAPBOX_TOKEN", "").strip() or None
+    units = monthly_units(env.get("AERODATABOX_MONTHLY_UNITS", ""))
+    schedule = (Schedule(key, kept / "schedule", monthly_units=units)  # type: ignore[arg-type]
+                if key and kept is not None else None)
+    token = env.get("MAPBOX_TOKEN", "").strip()
+    mapbox = token if token.startswith("pk.") else None
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr,
+                        format="%(levelname)s %(name)s: %(message)s")
     print(f"Flight Brief hosted: route table {table.path}; "
           f"kept files {'in the blob store' if stored else 'off (no BLOB_READ_WRITE_TOKEN)'}; "
-          f"schedules {'on' if schedule else 'off'}; map {'on' if mapbox else 'off'}",
+          f"schedules {f'on, {units} units a month' if schedule else 'off'}; "
+          f"map {'on' if mapbox else 'off (not a public token)' if token else 'off'}",
           file=sys.stderr, flush=True)
     return create_app(table, snapshots=None, cache=tmp / "cache",
                       saved=kept / "saved" if kept is not None else None,  # type: ignore[arg-type]
                       tiles=TileSource(tmp / "tiles", download=True), schedule=schedule,
-                      mapbox=mapbox, behind_proxy=True,
+                      mapbox=mapbox, behind_proxy=True, keep_saved=KEEP,
                       scorecard=scorepage.Source(tmp / "cache" / "scorecard.json"))
 
 

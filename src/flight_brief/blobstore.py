@@ -103,6 +103,15 @@ class BlobPath:
                 if "/" not in b.pathname[len(prefix):]
                 and fnmatch.fnmatch(b.pathname[len(prefix):], pattern)]
 
+    def rglob(self, pattern: str) -> list[BlobPath]:
+        """The files anywhere under this path whose name fits `pattern`."""
+        try:
+            found = list(self.blob.query_blobs(prefix=self.pathname + "/"))
+        except Exception as exc:  # noqa: BLE001
+            raise self._fail(exc) from exc
+        return [BlobPath(b.pathname, self._blob, modified=b.uploaded_at) for b in found
+                if fnmatch.fnmatch(b.pathname.rsplit("/", 1)[-1], pattern)]
+
 
 class _Part:
     def __init__(self) -> None:

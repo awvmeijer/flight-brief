@@ -170,7 +170,8 @@ def test_no_call_is_sent_that_would_pass_the_months_margin(
         tmp_path: Path, ams: vrs.Airport, gru: vrs.Airport) -> None:
     clock = Clock()
     gateway = Gateway(MORNING, AFTERNOON, [], MORNING, AFTERNOON)
-    sched = Schedule("k3y", tmp_path, gateway, clock, monthly_units=30, margin=20)
+    sched = Schedule("k3y", tmp_path, gateway, clock, monthly_units=30, margin=20,
+                     daily_share=None)
     assert sched.units_left() == 10
     assert isinstance(sched.departures(ams, gru, DAY), list)            # 4
     assert sched.flight("KL791", DAY) == Unavailable(reason="not_found")  # 2
@@ -183,16 +184,18 @@ def test_no_call_is_sent_that_would_pass_the_months_margin(
     # what is kept still answers
     assert isinstance(sched.departures(ams, gru, DAY), list)
     # a day of departures needs both its calls: with one call's worth left it is not started
-    half = Schedule("k3y", tmp_path / "half", Gateway(), clock, monthly_units=22, margin=20)
+    half = Schedule("k3y", tmp_path / "half", Gateway(), clock, monthly_units=22, margin=20,
+                    daily_share=None)
     assert half.departures(ams, gru, DAY) == Unavailable(reason="quota")
     assert half.units_spent() == 0
-    # the ledger is per calendar month
-    assert json.loads((tmp_path / "units-2026-11.json").read_text()) == {"spent": 10}
+    # the ledger is per calendar month: one file for each call that was sent
+    assert len(list((tmp_path / "units" / "2026-11").iterdir())) == 5
     clock.at = datetime(2026, 12, 1, 0, 5, tzinfo=UTC)
     assert sched.units_spent() == 0
     gateway.replies += [(204, ""), (204, "")]
     assert sched.departures(ams, gru, date(2026, 12, 2)) == []
-    assert json.loads((tmp_path / "units-2026-12.json").read_text()) == {"spent": 4}
+    assert sched.units_spent() == 4
+    assert len(list((tmp_path / "units" / "2026-12").iterdir())) == 2
 
 
 def test_every_write_deletes_what_is_older_than_seven_days(
@@ -202,17 +205,17 @@ def test_every_write_deletes_what_is_older_than_seven_days(
     sched = Schedule("k3y", tmp_path, gateway, clock)
     sched.departures(ams, gru, DAY)
     clock.at += timedelta(days=3)
-    sched.flight("KL791", DAY)
+    sched.flight("KL791", DAY + timedelta(days=2))
     (tmp_path / "broken.json").write_text("{", encoding="utf-8")
     names = lambda: sorted(p.name for p in tmp_path.iterdir())  # noqa: E731
     assert names() == ["board-EHAM-2026-11-20.json", "broken.json",
-                       "number-KL791-2026-11-20.json", "units-2026-11.json"]
+                       "number-KL791-2026-11-22.json", "units"]
     # seven days after the first file was written, the next write removes it and the file
     # that cannot be read; the younger file and the ledger stay
     clock.at = NOW + timedelta(days=7)
     sched.departures(ams, gru, DAY + timedelta(days=7))
-    assert names() == ["board-EHAM-2026-11-27.json", "number-KL791-2026-11-20.json",
-                       "units-2026-11.json"]
+    assert names() == ["board-EHAM-2026-11-27.json", "number-KL791-2026-11-22.json",
+                       "units"]
 
 
 def test_without_a_key_nothing_is_sent_or_written(
@@ -240,8 +243,9 @@ def test_a_call_that_fails_never_raises_and_is_still_counted(
     # the day stops at its first failed call, which was sent and so is counted
     assert len(gateway.asked) == 1 and sched.units_spent() == 2
     assert sched.flight("KL791", DAY) == Unavailable(reason=reason)
-    assert sched.units_spent() == 4
-    assert [p.name for p in tmp_path.iterdir()] == ["units-2026-11.json"]  # nothing kept
+    # after the gateway's own "used up" nothing more is sent for an hour
+    assert sched.units_spent() == (2 if reason == "quota" else 4)
+    assert [p.name for p in tmp_path.iterdir()] == ["units"]  # nothing kept
 
 
 def test_one_flight_number_on_one_day(tmp_path: Path) -> None:
@@ -294,4 +298,85 @@ def test_the_default_get_is_not_reached_in_tests(monkeypatch: pytest.MonkeyPatch
         raise OSError("no network in tests")
 
     monkeypatch.setattr(schedule.urllib.request, "urlopen", refuse)
-    assert Schedule("k3y", tmp_path).departures(ams, gru, DAY) == Unavailable(reason="failed")
+    today = datetime.now(UTC).date()
+    assert Schedule("k3y", tmp_path).departures(ams, gru, today) == Unavailable(reason="failed")
+
+
+class Failing:
+    """A folder whose listing fails, as a store that is down."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __truediv__(self, name: str) -> Any:
+        return Failing(self.path / name)
+
+    def glob(self, pattern: str) -> Any:
+        raise OSError("the store is down")
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        raise FileNotFoundError(self.path)
+
+
+def test_when_the_units_cannot_be_counted_nothing_is_sent(
+        tmp_path: Path, ams: vrs.Airport, gru: vrs.Airport) -> None:
+    gateway = Gateway(MORNING, AFTERNOON)
+    sched = Schedule("k3y", Failing(tmp_path), gateway, Clock())  # type: ignore[arg-type]
+    assert sched.units_left() == 0
+    assert sched.departures(ams, gru, DAY) == Unavailable(reason="quota")
+    assert sched.flight("KL791", DAY) == Unavailable(reason="quota")
+    assert gateway.asked == []
+    with pytest.raises(OSError, match="down"):
+        sched.units_spent()
+
+
+def test_two_copies_counting_at_once_lose_nothing(tmp_path: Path) -> None:
+    # each call is its own file, so there is no count to read, change and write back
+    clock = Clock()
+    copies = [Schedule("k3y", tmp_path, Gateway(*[[]] * 20), clock, daily_share=None)
+              for _ in range(2)]
+    for n in range(20):
+        for copy in copies:
+            copy.flight(f"KL{100 + n + 50 * copies.index(copy)}", DAY)
+    assert copies[0].units_spent() == copies[1].units_spent() == 80
+
+
+def test_a_day_spends_no_more_than_twice_its_share_of_the_month(
+        tmp_path: Path, ams: vrs.Airport, gru: vrs.Airport) -> None:
+    # 19 November: 12 days left of a month with 380 units open, so 32 units a day, twice
+    # the even share, and the 64 units of two such days are not gone in one
+    clock = Clock()
+    gateway = Gateway(*[[]] * 40)
+    sched = Schedule("k3y", tmp_path, gateway, clock)
+    assert sched.units_left() == 64
+    for n in range(40):
+        sched.flight(f"KL{100 + n}", DAY)
+    assert len(gateway.asked) == 32 and sched.units_today() == 64
+    assert sched.flight("KL999", DAY) == Unavailable(reason="quota")
+    # the next day has its own share of what is left
+    clock.at += timedelta(days=1)
+    assert sched.units_today() == 0 and sched.units_left() == 2 * -(-(380 - 64) // 11)
+
+
+def test_a_day_far_from_today_is_never_asked_for(
+        tmp_path: Path, ams: vrs.Airport, gru: vrs.Airport) -> None:
+    gateway = Gateway()
+    sched = Schedule("k3y", tmp_path, gateway, Clock())
+    for far in (date(2099, 1, 1), NOW.date() - timedelta(days=2), NOW.date() + timedelta(days=4)):
+        assert sched.departures(ams, gru, far) == Unavailable(reason="not_near")
+        assert sched.flight("KL791", far) == Unavailable(reason="not_near")
+    assert gateway.asked == [] and sched.units_spent() == 0
+    assert sched.near(NOW.date() - timedelta(days=1)) and sched.near(NOW.date() + timedelta(days=3))
+
+
+def test_the_first_half_of_a_board_is_kept_when_the_second_fails(
+        tmp_path: Path, ams: vrs.Airport, gru: vrs.Airport) -> None:
+    gateway = Gateway(MORNING, (500, "oops"), AFTERNOON)
+    sched = Schedule("k3y", tmp_path, gateway, Clock())
+    assert sched.departures(ams, gru, DAY) == Unavailable(reason="failed")
+    assert sched.units_spent() == 4
+    found = sched.departures(ams, gru, DAY)   # only the second half is asked again
+    assert isinstance(found, list) and [f.number for f in found] == [
+        "KL793", "KL791", "TB9101", "JJ8079"]
+    assert len(gateway.asked) == 3 and sched.units_spent() == 6
+    assert gateway.asked[2][0].split("?")[0].endswith("2026-11-20T12:00/2026-11-20T23:59")
