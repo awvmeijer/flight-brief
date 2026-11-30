@@ -113,7 +113,8 @@ def test_the_schedule_counts_and_keeps_its_answers_in_the_store() -> None:
     s = Schedule("key", BlobPath("fb", blob) / "schedule", get=get, now=lambda: now[0])
     assert s.units_spent() == 0
     assert s.flight("KL791", dt.date(2026, 11, 20)) is not None and len(sent) == 1
-    assert s.units_spent() == 2 and "fb/schedule/units-2026-11.json" in blob.files
+    assert s.units_spent() == 2
+    assert [n for n in blob.files if n.startswith("fb/schedule/units/2026-11/19-")] != []
     assert "fb/schedule/number-KL791-2026-11-20.json" in blob.files
     s.flight("KL791", dt.date(2026, 11, 20))
     assert len(sent) == 1 and s.units_spent() == 2            # answered from the store
@@ -140,7 +141,8 @@ def test_a_call_that_cannot_be_counted_is_not_sent() -> None:
                  now=lambda: dt.datetime(2026, 11, 19, 12, tzinfo=UTC))
     blob.broken = True
     answer = s.flight("KL791", dt.date(2026, 11, 20))
-    assert not sent and getattr(answer, "reason", None) == "failed"
+    # the count cannot be read, so the answer is that there are no units to spend
+    assert not sent and getattr(answer, "reason", None) == "quota"
 
 
 def test_the_route_table_is_fetched_once_and_unpacked(tmp_path: Path) -> None:
@@ -214,8 +216,9 @@ def test_a_brief_is_saved_to_the_store_and_opens_again_from_it(table: vrs.RouteT
     b = brief(table, *SQ231)
     req = BriefRequest(code="SQ231", day="2026-11-04", leg=1, dep="07:40")
     name = web.save(root, b, req)
-    assert web.save(root, b, req) == name                      # written once
-    assert [c for c in blob.calls if c[0] == "put"] == [("put", f"fb/saved/SQ231/2026-11-04/leg1-{name}.json")]
+    assert web.save(root, b, req) == name                      # the same file again
+    # one request to the store for each write: it is not asked first whether the file is there
+    assert blob.calls == [("put", f"fb/saved/SQ231/2026-11-04/leg1-{name}.json")] * 2
     kept = json.loads(web.saved_path(root, "SQ231", "2026-11-04", 1, name).read_text())
     assert kept["request"]["dep"] == "07:40" and kept["brief"]["identity"]["code"] == "SQ231"
 
@@ -238,3 +241,29 @@ def test_a_rewritten_request_reaches_its_page(table: vrs.RouteTable, tmp_path: P
     status, headers, body = get(hosted.app, "/api/index?q=singap&__path=/airports")
     assert status.startswith("200") and "json" in headers["Content-Type"] and "Singapore" in body
     assert get(hosted.app, "/api/index?__path=/nope")[0].startswith("404")
+
+
+def test_only_a_public_map_token_reaches_the_page(table: vrs.RouteTable, tmp_path: Path, capsys) -> None:
+    env = {"FLIGHT_BRIEF_TMP": str(tmp_path), "MAPBOX_TOKEN": "sk.secret-token"}
+    app = hosted.build(env, routes=table.path)
+    assert "map off (not a public token)" in capsys.readouterr().err
+    assert "sk.secret-token" not in get(app, "/map")[2]
+
+
+def test_the_plan_s_units_come_from_the_environment(table: vrs.RouteTable, tmp_path: Path, capsys) -> None:
+    assert [hosted.monthly_units(t) for t in ("", "abc", "0", "-5", "2000", " 150 ")] == [
+        400, 400, 400, 400, 2000, 150]
+    env = {"FLIGHT_BRIEF_TMP": str(tmp_path), "AERODATABOX_KEY": "k",
+           "AERODATABOX_MONTHLY_UNITS": "2000"}
+    hosted.build(env, routes=table.path, blob=FakeBlob())
+    assert "schedules on, 2000 units a month" in capsys.readouterr().err
+
+
+def test_old_saved_briefs_are_found_in_the_store_wherever_they_are() -> None:
+    blob = FakeBlob()
+    root = BlobPath("fb", blob) / "saved"
+    (root / "SQ231" / "2026-11-01" / "leg1-a.json").write_text("{}")
+    blob.now += dt.timedelta(days=8)
+    (root / "QF1" / "2026-11-09" / "leg1-b.json").write_text("{}")
+    assert web.forget_saved(root, blob.now, dt.timedelta(days=7)) == 1   # type: ignore[arg-type]
+    assert list(blob.files) == ["fb/saved/QF1/2026-11-09/leg1-b.json"]
