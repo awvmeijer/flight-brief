@@ -11,11 +11,13 @@ severity word of its own. Every piece of an official source's own text is put in
 `<q class="quoted">` element and nothing else is, so a check can strip those and search the rest.
 """
 
+import hashlib
 import json
 import math
 import re
 from datetime import date
 from html import escape
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
@@ -28,7 +30,20 @@ from .service import Problem
 from .vrs import Airport, RouteFlight
 
 SITE = "Flight Brief"
-ASSETS = "9"  # bump when a file under static/ changes, so browsers fetch it again
+
+
+def asset_version(root: Path = Path(__file__).resolve().parent / "static") -> str:
+    """A short hash of every file under static/. It is the `?v=` on each address of a static
+    file, so a file that changes gets a new address and the old one may be kept for a year."""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(root).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:10]
+
+
+ASSETS = asset_version()
 MAPBOX_GL = "https://api.mapbox.com/mapbox-gl-js/v3.33.0"
 STATE_WORDS = {"flagged": "flagged", "nothing_found": "nothing found", "too_early": "too early",
                "not_covered": "not covered", "stale": "source stale",
@@ -255,11 +270,15 @@ def loading_veil() -> str:
 
 # --- the frame -----------------------------------------------------------------------------
 
-def layout(title: str, body: str, *, noindex: bool = False, mapbox: bool = False) -> str:
+def layout(title: str, body: str, *, noindex: bool = False, mapbox: bool = False,
+           lazy: bool = False) -> str:
+    """`mapbox` puts Mapbox's script and style sheet in the head. With `lazy`, only this
+    app's map script is there, and it fetches Mapbox's files when the map comes into view."""
     robots = '<meta name="robots" content="noindex">\n' if noindex else ""
-    extra_css = f'<link rel="stylesheet" href="{MAPBOX_GL}/mapbox-gl.css">\n' if mapbox else ""
-    extra_js = (f'<script src="{MAPBOX_GL}/mapbox-gl.js" defer></script>\n'
-                f'<script src="/static/map.js?v={ASSETS}" defer></script>\n' if mapbox else "")
+    eager = mapbox and not lazy
+    extra_css = f'<link rel="stylesheet" href="{MAPBOX_GL}/mapbox-gl.css">\n' if eager else ""
+    extra_js = ((f'<script src="{MAPBOX_GL}/mapbox-gl.js" defer></script>\n' if eager else "")
+                + f'<script src="/static/map.js?v={ASSETS}" defer></script>\n' if mapbox else "")
     return (
         '<!doctype html>\n<html lang="en" data-theme="dark">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -928,7 +947,7 @@ def render_page(brief: Brief, *, saved: bool = False, saved_url: str | None = No
     title = f"{f.code} {f.origin.code} to {f.destination.code}, {brief.identity.date} {DOT} {SITE}"
     with_map = bool(mapbox) and brief.status == "ok" and len(brief.route.points) > 1
     return layout(title, f"{top}{brief_body(brief, mapbox)}\n{tail}", noindex=True,
-                  mapbox=with_map)
+                  mapbox=with_map, lazy=True)
 
 
 def brief_from_record(record: dict[str, Any]) -> Brief:
@@ -1007,7 +1026,7 @@ def route_map(brief: Brief, mapbox: str | None = None) -> str:
                    f'<div class="fb-map empty" role="img" aria-label="{label}">'
                    "<p>The map is not set up on this copy of the page: it needs a Mapbox "
                    "token.</p></div>", foot=foot, die="off", kind="flush")
-    data = {**map_data(brief), "token": mapbox}
+    data = {**map_data(brief), "token": mapbox, "gl": MAPBOX_GL}
     blob = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
     return win("Route", "great-circle guess",
                f'<div id="fb-map" class="fb-map" role="img" aria-label="{label}, each hour\'s '

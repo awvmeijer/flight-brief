@@ -426,7 +426,8 @@ def test_a_picture_is_served_as_a_png_and_drawn_once(
     # no page was opened first: the app finds the newest run by itself
     status, headers, body = get(app, f"/map/field/estimate/{STAMP}/9/363.png")
     assert status == 200 and headers["Content-Type"] == "image/png"
-    assert headers["Cache-Control"] == "public, max-age=3600"
+    # one run, hour and level never changes: the host's caches may keep it for a day
+    assert headers["Cache-Control"] == "public, max-age=3600, s-maxage=86400"
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert int(headers["Content-Length"]) == len(body) < 300_000
     picture, _, _ = decode(body)

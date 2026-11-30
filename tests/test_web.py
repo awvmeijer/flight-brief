@@ -433,12 +433,15 @@ def test_the_map_draws_each_hour_of_the_route_and_both_airports(table: vrs.Route
     reader = sealed(body)
     block, = [s for s in reader.scripts if "src" not in s["attrs"]]
     assert block["attrs"] == {"type": "application/json", "id": "fb-map-data"}
-    assert json.loads(block["text"]) == {**data, "token": "pk.test"}
+    assert json.loads(block["text"]) == {**data, "token": "pk.test", "gl": page.MAPBOX_GL}
     assert body.count('id="fb-map"') == 1 and "map not set up" not in body
+    # Mapbox's own script and style sheet are not in the page: `map.js` fetches them from
+    # the address in the data when the map comes into view
     assert [s["attrs"]["src"] for s in reader.scripts if "src" in s["attrs"]] == [
-        f"/static/app.js?v={page.ASSETS}", f"{page.MAPBOX_GL}/mapbox-gl.js",
-        f"/static/map.js?v={page.ASSETS}"]
-    assert f'<link rel="stylesheet" href="{page.MAPBOX_GL}/mapbox-gl.css">' in body
+        f"/static/app.js?v={page.ASSETS}", f"/static/map.js?v={page.ASSETS}"]
+    assert "mapbox-gl.css" not in body and "mapbox-gl.js" not in body
+    script = (web.STATIC / "map.js").read_text(encoding="utf-8")
+    assert 'data.gl + "/mapbox-gl.js"' in script and "IntersectionObserver" in script
     # the token is in the data block and nowhere else: no attribute, no address, no header
     assert body.count("pk.test") == block["text"].count("pk.test") == 1
     assert "pk.test" not in "".join(headers.values())
@@ -680,11 +683,10 @@ def test_headers_keep_the_page_closed_and_unindexed(table: vrs.RouteTable) -> No
             mapped = token and url == SQ231_URL
             sheets = [value for tag, name, value in reader.attrs
                       if tag == "link" and name == "href" and value != "data:,"]
-            assert sheets == own + ([f"{page.MAPBOX_GL}/mapbox-gl.css"] if mapped else [])
+            assert sheets == own
             assert [s["attrs"].get("src") for s in reader.scripts] == [
                 f"/static/app.js?v={page.ASSETS}"] + (
-                [f"{page.MAPBOX_GL}/mapbox-gl.js", f"/static/map.js?v={page.ASSETS}", None]
-                if mapped else [])
+                [f"/static/map.js?v={page.ASSETS}", None] if mapped else [])
             named = [value for _, name, value in reader.attrs if name in ("href", "action", "src")]
             for address in named:
                 if address.startswith("/static/"):  # each file it names is one the app serves
@@ -729,11 +731,14 @@ def test_the_apps_own_files_are_served_and_nothing_else_under_static(
         status, headers, body = get(app, url)
         assert status == 200 and headers["Content-Type"] == kind and body.strip(), url
         assert "<html" not in body and int(headers["Content-Length"]) == len(body.encode())
-        # kept for a day at least: the page's address for it changes when the file does
-        age = re.fullmatch(r"max-age=(\d+)", headers["Cache-Control"])
-        assert age is not None and int(age[1]) >= 86400, url
+        # kept for a day, by the browser and by the host's caches; and for a year when asked
+        # for with this build's version, since the address changes when any file does
+        assert headers["Cache-Control"] == "public, max-age=86400, s-maxage=86400", url
         assert headers["X-Content-Type-Options"] == "nosniff", url
-        assert get(app, f"{url}?v={page.ASSETS}")[:2] == (status, headers)
+        status, versioned, _ = get(app, f"{url}?v={page.ASSETS}")
+        assert status == 200 and versioned["Cache-Control"] == (
+            "public, max-age=31536000, s-maxage=31536000, immutable")
+        assert get(app, f"{url}?v=an-older-build")[1]["Cache-Control"] == headers["Cache-Control"]
         status, headers, body = get(app, url, method="HEAD")
         assert status == 200 and body == "" and int(headers["Content-Length"]) > 100
         assert get(app, url, method="POST")[0] == 405
@@ -1517,3 +1522,54 @@ def test_the_page_clears_out_old_saved_briefs_after_saving_one(
         assert get(app, "/f/SQ231/2026-11-04/1?dep=07:40")[0] == 200
         assert old.exists() is not gone
     assert len(list((tmp_path / "SQ231" / "2026-11-04").iterdir())) == 1  # the new one stays
+
+
+# --- speed: what the host's caches may keep, and what never waits ------------------------------
+
+def test_the_version_of_the_static_files_follows_their_content(tmp_path: Path) -> None:
+    (tmp_path / "a.css").write_text("a{}", encoding="utf-8")
+    first = page.asset_version(tmp_path)
+    assert re.fullmatch(r"[0-9a-f]{10}", first) and page.asset_version(tmp_path) == first
+    (tmp_path / "a.css").write_text("a{color:red}", encoding="utf-8")
+    assert page.asset_version(tmp_path) != first
+    assert page.ASSETS == page.asset_version()
+
+
+def test_only_pages_that_ask_nothing_of_a_source_may_be_kept_by_the_host(
+        table: vrs.RouteTable) -> None:
+    app = make(table)
+    kept = {"/": "home", "/?airports=1": "home", "/airports?q=sing": "suggest",
+            "/nope": "missing", "/robots.txt": "static"}
+    for url, kind in kept.items():
+        assert get(app, url)[1]["Cache-Control"] == web.CACHE[kind], url
+        assert "s-maxage=" in web.CACHE[kind]
+    for url in (SQ231_URL, "/r/SIN/SYD/2026-11-04", "/go?code=SQ231&date=2026-11-04",
+                "/?code=SQ231"):
+        assert get(app, url)[1]["Cache-Control"] == "no-store", url
+
+
+def test_the_static_files_are_served_without_the_route_table() -> None:
+    light = web.create_light_app()
+    status, headers, body = get(light, f"/static/fb.css?v={page.ASSETS}")
+    assert status == 200 and headers["Content-Type"].startswith("text/css") and body
+    assert headers["Cache-Control"].endswith("immutable") and "Content-Security-Policy" in headers
+    assert get(light, "/robots.txt")[2].startswith("User-agent: *")
+    assert get(light, "/")[0] == 404 and get(light, "/static/../web.py")[0] == 404
+    assert web.light("/static/fb.css") and web.light("/robots.txt")
+    assert not web.light("/") and not web.light("/f/SQ231/2026-11-04/1")
+
+
+def test_each_request_is_logged_with_its_path_and_never_its_query(
+        table: vrs.RouteTable, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger="flight_brief.web")
+    get(make(table), "/go?code=SQ231&date=2026-11-04&dep=07:40")
+    (line,) = [r.getMessage() for r in caplog.records if r.name == "flight_brief.web"]
+    assert re.fullmatch(r"GET /go 303 \d+ ms", line)
+
+
+def test_a_static_file_that_is_not_there_is_a_small_answer_the_caches_keep(
+        table: vrs.RouteTable) -> None:
+    for app in (make(table), web.create_light_app()):
+        status, headers, body = get(app, "/static/straat/fonts/not-here.woff2")
+        assert (status, body) == (404, "Not found\n")
+        assert headers["Cache-Control"] == web.CACHE["static"]

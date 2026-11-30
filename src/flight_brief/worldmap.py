@@ -40,7 +40,7 @@ from .brief import day_hhmm
 from .forecast import shear_tiles, wx_tiles
 from .forecast.layer import SHEAR_LAG, TileSource
 
-ASSETS = "1"  # bump when static/worldmap.js or static/worldmap.css changes
+ASSETS = page.ASSETS
 MERCATOR_LAT = 85.0511  # where Web Mercator's square ends
 CORNERS = [[-180.0, MERCATOR_LAT], [180.0, MERCATOR_LAT],
            [180.0, -MERCATOR_LAT], [-180.0, -MERCATOR_LAT]]

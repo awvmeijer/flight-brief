@@ -87,6 +87,9 @@ The same page runs as one Vercel function: `api/index.py` is the entry point, `v
 - **The rate limit** in the app is per instance and in memory, so on a hosted copy it is a brake, not a guarantee. The guarantee is a rule in the Vercel project's firewall, set outside this repository: briefs and route searches (`/f/...`, `/r...`, `/go`) are limited to 20 a minute per address and answered with 429 beyond that. `/robots.txt` keeps crawlers off those pages, the airport suggestions and the map pictures.
 - **The map token** is sent to every browser, so only a public Mapbox token (starting `pk.`) is used; anything else is left out and the maps stay off. Restrict the token to the site's address in the Mapbox account.
 - **Fonts:** Switzer's licence keeps its files out of git, so a hosted copy shows Inter or the system font.
+- **What Vercel's caches keep.** The static files (for a year, at an address that carries a hash of their content), the map pictures, the airport suggestions, the home page, the world map and the track record say `s-maxage`, so repeat requests are answered without starting the app. Pages that ask a source (a route on a day, a look-up, a brief) say `no-store`. The static files are served before the route table has been downloaded, so a style sheet never waits for it.
+- **Forecast tiles** are fetched side by side while the weather sources are read, 15 seconds at most for one file, and none is started more than 25 seconds into a brief; what is late is said in the brief's notes. A run that is not published yet is not asked for again for 10 minutes.
+- **The log** has one line for each request: method, path (never the query), status and milliseconds, and for a brief the time the sources took and the time saving took.
 - **The GRIB decoder** (`eccodes`) is needed only by the tile jobs. It is in the `dev` group and the `jobs` extra, not in the dependencies a hosted copy installs.
 
 | Variable | Set where | What it does |

@@ -291,3 +291,55 @@ def test_gairmet_check_names_the_next_package_that_reaches_the_hour() -> None:
     # the 09Z package is out at 08:50, so the next is 15Z; never a time already past
     assert gairmet_check(utc("2026-11-29T10:00"), utc("2026-11-29T08:50")) == utc(
         "2026-11-29T14:45")
+
+
+def test_a_run_that_is_not_published_yet_is_not_asked_for_again_for_ten_minutes(
+        tmp_path: Path) -> None:
+    older = RUN - dt.timedelta(hours=6)
+    data, calls = gtg_tile(older).to_bytes(), []
+
+    def get(url: str) -> bytes | None:
+        calls.append(url)
+        return data if url.endswith(tiles.tile_name(older)) else None
+
+    src = TileSource(tmp_path, download=True, get=get)
+    clock = [100.0]
+    src.clock = lambda: clock[0]
+    for _ in range(3):   # three briefs: the missing newest run is asked for once
+        found = src.gtg(utc("2026-11-14T03:00"))
+        assert found is not None and found[1] == older
+    assert [url.endswith(tiles.tile_name(RUN)) for url in calls] == [True, False]
+    clock[0] += layer.MISSING_FOR_S + 1   # and again once the ten minutes are over
+    src.gtg(utc("2026-11-14T03:00"))
+    assert len(calls) == 3 and calls[-1].endswith(tiles.tile_name(RUN))
+
+
+def test_no_download_starts_after_the_deadline_and_the_brief_is_told(tmp_path: Path) -> None:
+    calls: list[str] = []
+    src = TileSource(tmp_path, download=True, get=lambda url: calls.append(url))  # type: ignore[arg-type,func-returns-value]
+    clock = [50.0]
+    src.clock = lambda: clock[0]
+    src.deadline = 60.0
+    clock[0] = 61.0
+    assert src.gtg(utc("2026-11-14T03:00")) is None and calls == []
+    assert src.errors and "not fetched in time" in src.errors[0]
+
+
+def test_warming_fetches_the_kinds_side_by_side_and_the_brief_reuses_them(tmp_path: Path) -> None:
+    import threading
+
+    data, calls, together = gtg_tile(RUN).to_bytes(), [], threading.Barrier(3, timeout=5)
+
+    def get(url: str) -> bytes | None:
+        calls.append(url)
+        if len(calls) <= 3:
+            together.wait()   # passes only when three downloads are open at the same time
+        return data if url.endswith(tiles.tile_name(RUN)) else None
+
+    src = TileSource(tmp_path, download=True, get=get)
+    for thread in src.warm(utc("2026-11-14T03:00"), budget_s=30):
+        thread.join(timeout=10)
+    assert src.deadline is not None and not together.broken
+    asked = len(calls)
+    found = src.gtg(utc("2026-11-14T03:00"))   # in memory now: nothing more is fetched
+    assert found is not None and found[1] == RUN and len(calls) == asked
